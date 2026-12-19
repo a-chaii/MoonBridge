@@ -164,6 +164,17 @@ object CodecProbe {
         else -> 0
     }
 
+    /** Hz → BluetoothCodecConfig 采样率位掩码 */
+    private fun maskOf(hz: Int): Int = when (hz) {
+        44100 -> 0x01
+        48000 -> 0x02
+        88200 -> 0x04
+        96000 -> 0x08
+        176400 -> 0x10
+        192000 -> 0x20
+        else -> 0
+    }
+
     private fun bitsOf(mask: Int): Int = when {
         mask and 0x04 != 0 -> 32
         mask and 0x02 != 0 -> 24
@@ -213,7 +224,9 @@ object CodecProbe {
         lastApplyKey = key
         lastApplyAt = now
         try {
-            val newCfg = buildConfigLike(cfg, want) ?: run {
+            // ★ 构造器要的是位掩码（192kHz=0x20、96kHz=0x08、48kHz=0x02），
+            //   传裸 Hz 会被蓝牙进程判成 invalid codec：mSampleRate:0x2ee00(null)
+            val newCfg = buildConfigLike(cfg, maskOf(want)) ?: run {
                 log("默认采样率：拼不出 BluetoothCodecConfig，跳过（$want）")
                 return
             }
