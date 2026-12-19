@@ -65,6 +65,8 @@ object Capabilities {
 
     /** 有指示灯（F_LED = 0x13） */
     fun hasLed(features: Set<Int>): Boolean = GaiaProtocol.F_LED in features
+    /** 有蓝牙编解码器开关（F_CODEC_TYPE = 0x10） */
+    fun hasCodec(features: Set<Int>): Boolean = GaiaProtocol.F_CODEC_TYPE in features
 
     /**
      * ANC 走哪条路径 —— 与上游一致：AudioCuration 优先，其次 ANC_V2，再次 ANC_V1。

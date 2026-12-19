@@ -135,6 +135,17 @@ object PanelInjector {
         // 扩展设备控制：增益 / 指示灯回报
         client.onGain = { dev -> main.post { gainDev = dev; refreshGainChips() } }
         client.onLed = { on -> main.post { ledOn = on; refreshLedSwitch() } }
+        // 蓝牙编解码器开关回报（LC3 / LDAC / LHDC）
+        client.onCodec = { which, on ->
+            main.post {
+                when (which) {
+                    0 -> codecLc3 = on
+                    1 -> codecLdac = on
+                    2 -> codecLhdc = on
+                }
+                refreshCodecSwitches()
+            }
+        }
     }
     internal val main = Handler(Looper.getMainLooper())
 
@@ -237,6 +248,15 @@ object PanelInjector {
     @Volatile
     private var ledOn = false
     private var ledSyncing = false
+    // ---- 蓝牙编解码器开关（上游 3.4.3，F_CODEC_TYPE 0x10）----
+    private var codecSwitches: List<Pair<Int, Switch>>? = null
+    @Volatile
+    private var codecLc3 = false
+    @Volatile
+    private var codecLdac = false
+    @Volatile
+    private var codecLhdc = false
+    private var codecSyncing = false
 
     /** 空间音频总开关（官方那个） */
     @Volatile
@@ -532,6 +552,7 @@ object PanelInjector {
         lastChips = null
         spatialChips = null
         spatialSwitch = null
+        codecSwitches = null
         battText = null
         val cards = ArrayList<View>()
         try {
@@ -1319,6 +1340,49 @@ object PanelInjector {
         } else {
             ledSwitch = null
         }
+        // ── 蓝牙编解码器开关（LC3 / LDAC / LHDC，来自上游 3.4.3） ──
+        //   只有能力位图里有 F_CODEC_TYPE(0x10) 的型号才出现
+        if (supportsCodec()) {
+            val codecHeader = TextView(c).apply {
+                text = "编解码器（耳机端开关）"
+                textSize = 13f
+                setTextColor(ink(c, true))
+                setPadding(0, dp(c, 12), 0, dp(c, 4))
+            }
+            root.addView(codecHeader)
+            val list = ArrayList<Pair<Int, Switch>>()
+            for ((which, label) in listOf(0 to "LC3", 1 to "LDAC", 2 to "LHDC")) {
+                val row = LinearLayout(c).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(c, 4), 0, dp(c, 4))
+                }
+                row.addView(TextView(c).apply {
+                    text = label
+                    textSize = 13f
+                    setTextColor(ink(c, false))
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                val sw = Switch(c).apply {
+                    isChecked = when (which) {
+                        0 -> codecLc3
+                        1 -> codecLdac
+                        else -> codecLhdc
+                    }
+                    setOnCheckedChangeListener { _, checked ->
+                        if (!codecSyncing) onCodecToggle(which, checked)
+                    }
+                }
+                row.addView(sw, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
+                root.addView(row)
+                list.add(which to sw)
+            }
+            codecSwitches = list
+            refreshCodecSwitches()
+        } else {
+            codecSwitches = null
+        }
         // ★ 临时诊断行：直接发裸设备码 0~4，用来实测这台耳机到底认哪个码。
         // 测出真实映射后把 PROBE 改回 false（或删掉这几行）。
         if (PROBE) {
@@ -1874,6 +1938,16 @@ object PanelInjector {
             }
             log("指示灯查询 sent=${client.fetchLed(profile.ledFeature)}")
         }
+        if (supportsCodec()) {
+            for (which in 0..2) {
+                try {
+                    Thread.sleep(150)
+                } catch (t: InterruptedException) {
+                    return
+                }
+                log("编解码器查询 ${client.codecLabel(which)} sent=${client.fetchCodec(which)}")
+            }
+        }
         startBattPolling()
     }
 
@@ -1985,6 +2059,47 @@ object PanelInjector {
         }
     }
 
+    private fun refreshCodecSwitches() {
+        val list = codecSwitches ?: return
+        codecSyncing = true
+        try {
+            for ((which, sw) in list) {
+                sw.isChecked = when (which) {
+                    0 -> codecLc3
+                    1 -> codecLdac
+                    else -> codecLhdc
+                }
+            }
+        } finally {
+            codecSyncing = false
+        }
+    }
+
+    private fun onCodecToggle(which: Int, on: Boolean) {
+        val c = codecSwitches?.firstOrNull()?.second?.context ?: return
+        when (which) {
+            0 -> codecLc3 = on
+            1 -> codecLdac = on
+            else -> codecLhdc = on
+        }
+        refreshCodecSwitches()
+        worker.execute {
+            try {
+                if (!ensureLink(c)) {
+                    toast(c, "耳机链路没连上，稍等一下再点")
+                    return@execute
+                }
+                handshake()
+                log("编解码器 ${client.codecLabel(which)} → ${if (on) "开" else "关"}")
+                client.setCodec(which, on)
+                Thread.sleep(250)
+                client.fetchCodec(which)
+            } catch (t: Throwable) {
+                log("设置编解码器失败: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        }
+    }
+
     private fun applyBattery(left: Int, right: Int, case: Int) {
         battReported = true
         // ★ 0 也当「不在线」：单耳/入盒时固件**不会省略那一对**，而是回 level=0
@@ -2039,7 +2154,9 @@ object PanelInjector {
     private fun supportsLed(): Boolean {
         val f = client.features
         return if (f.isEmpty()) profile.hasLed else Capabilities.hasLed(f)
-    }
+}
+    /** 编解码器开关：只认设备自报的能力位图（没有档案兜底，位图没回来就不显示） */
+    private fun supportsCodec(): Boolean = Capabilities.hasCodec(client.features)
 
     /**
      * 该不该建「空间音频」那一块。

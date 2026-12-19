@@ -29,7 +29,7 @@
     - → 结论：ABR 由 `oplus_lhdc_encoder_dynamic_abr_logic.cc` / vendor LHDCv5 encoder 强制，**只能另起 Zygisk/native hook 才可能改**；
       保留「试固定码率（实验）」开关但默认关，状态卡如实显示「自适应（ABR）」
 - [ ] **4. 同步上游 MoonEar 3.4.2–3.5.0（不含液态玻璃/毛玻璃 UI）**
-  - GAIA codec 开关（feature 0x10，读 1/2/5、写 3/4/6：LC3/LDAC/LHDC）
+  - ✅ GAIA codec 开关（0.9.15）：`F_CODEC_TYPE 0x10`，GET 1/2/5、SET 3/4/6；卡片里 LC3/LDAC/LHDC 三个开关（仅位图含 0x10 时显示）
   - `connectedDeviceName` 回退链（已连接名 → 扫描缓存名 → 已配对名）
   - 无 BATTERY feature（0x0D）时用系统 Battery Service 电量
   - 经典设备直走 SPP、20 秒硬超时等连接稳定性修复
