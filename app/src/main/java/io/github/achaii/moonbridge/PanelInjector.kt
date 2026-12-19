@@ -135,17 +135,7 @@ object PanelInjector {
         // 扩展设备控制：增益 / 指示灯回报
         client.onGain = { dev -> main.post { gainDev = dev; refreshGainChips() } }
         client.onLed = { on -> main.post { ledOn = on; refreshLedSwitch() } }
-        // 蓝牙编解码器开关回报（LC3 / LDAC / LHDC）
-        client.onCodec = { which, on ->
-            main.post {
-                when (which) {
-                    0 -> codecLc3 = on
-                    1 -> codecLdac = on
-                    2 -> codecLhdc = on
-                }
-                refreshCodecSwitches()
-            }
-        }
+        // （编解码器开关已按用户要求撤掉：和插件目的不一致）
     }
     internal val main = Handler(Looper.getMainLooper())
 
@@ -248,15 +238,6 @@ object PanelInjector {
     @Volatile
     private var ledOn = false
     private var ledSyncing = false
-    // ---- 蓝牙编解码器开关（上游 3.4.3，F_CODEC_TYPE 0x10）----
-    private var codecSwitches: List<Pair<Int, Switch>>? = null
-    @Volatile
-    private var codecLc3 = false
-    @Volatile
-    private var codecLdac = false
-    @Volatile
-    private var codecLhdc = false
-    private var codecSyncing = false
 
     /** 空间音频总开关（官方那个） */
     @Volatile
@@ -429,8 +410,11 @@ object PanelInjector {
     /** 从 Activity 的 Intent 里取 device_title / device_mac_info，并切换档案 */
     private fun readDevice(act: Any) {
         val intent = XposedHelpers.callMethod(act, "getIntent") as? Intent ?: return
-        val title = intent.getStringExtra("device_title")
         val mac = intent.getStringExtra("device_mac_info")
+        // 上游 3.4.3：设备名在部分连接路径上是空的 → 档案会永远落到「默认」。
+        // 回退链：Intent 名 → 系统已连接/已配对设备名（这里没有 GMS 扫描缓存名可用）
+        val title = intent.getStringExtra("device_title")?.takeIf { it.isNotBlank() }
+            ?: fallbackDeviceName(act, mac)
         val titleChanged = title != deviceTitle
         if (titleChanged) {
             deviceTitle = title
@@ -552,7 +536,6 @@ object PanelInjector {
         lastChips = null
         spatialChips = null
         spatialSwitch = null
-        codecSwitches = null
         battText = null
         val cards = ArrayList<View>()
         try {
@@ -1340,49 +1323,6 @@ object PanelInjector {
         } else {
             ledSwitch = null
         }
-        // ── 蓝牙编解码器开关（LC3 / LDAC / LHDC，来自上游 3.4.3） ──
-        //   只有能力位图里有 F_CODEC_TYPE(0x10) 的型号才出现
-        if (supportsCodec()) {
-            val codecHeader = TextView(c).apply {
-                text = "编解码器（耳机端开关）"
-                textSize = 13f
-                setTextColor(ink(c, true))
-                setPadding(0, dp(c, 12), 0, dp(c, 4))
-            }
-            root.addView(codecHeader)
-            val list = ArrayList<Pair<Int, Switch>>()
-            for ((which, label) in listOf(0 to "LC3", 1 to "LDAC", 2 to "LHDC")) {
-                val row = LinearLayout(c).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, dp(c, 4), 0, dp(c, 4))
-                }
-                row.addView(TextView(c).apply {
-                    text = label
-                    textSize = 13f
-                    setTextColor(ink(c, false))
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                val sw = Switch(c).apply {
-                    isChecked = when (which) {
-                        0 -> codecLc3
-                        1 -> codecLdac
-                        else -> codecLhdc
-                    }
-                    setOnCheckedChangeListener { _, checked ->
-                        if (!codecSyncing) onCodecToggle(which, checked)
-                    }
-                }
-                row.addView(sw, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ))
-                root.addView(row)
-                list.add(which to sw)
-            }
-            codecSwitches = list
-            refreshCodecSwitches()
-        } else {
-            codecSwitches = null
-        }
         // ★ 临时诊断行：直接发裸设备码 0~4，用来实测这台耳机到底认哪个码。
         // 测出真实映射后把 PROBE 改回 false（或删掉这几行）。
         if (PROBE) {
@@ -1787,14 +1727,33 @@ object PanelInjector {
      * → `GATT services(5)` → 184 条 `GAIA RX`。
      * 我们以前只用 RFCOMM，设备一个字都不回，所以永远读不到真实模式。
      */
+    /** 设备名回退：Intent 没给名字时，用系统里这个 MAC 的蓝牙名 / 已配对设备名 */
+    private fun fallbackDeviceName(act: Any, mac: String?): String? {
+        try {
+            val adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter() ?: return null
+            if (!mac.isNullOrEmpty()) {
+                val name = runCatching { adapter.getRemoteDevice(mac).name }.getOrNull()
+                if (!name.isNullOrBlank()) return name
+            }
+            val bonded = runCatching { adapter.bondedDevices }.getOrNull() ?: return null
+            val hit = bonded.firstOrNull { it.address.equals(mac, true) }
+                ?: bonded.firstOrNull { it.name?.contains("MOONDROP", true) == true }
+            return hit?.name
+        } catch (t: Throwable) {
+            log("名字回退失败: ${t.javaClass.simpleName}: ${t.message}")
+            return null
+        }
+    }
+
     private fun ensureLink(ctx: Context): Boolean {
         if (client.isConnected) return true
         // ★ 防重入：prewarm 和卡片页会几乎同时调用这里，两次 GATT 撞在一起
         //   会把订阅打断（日志里的「订阅 response 失败」「链路被设备关闭」就是它），
         //   接着耳机自己掉一次 profile，宿主把刚弹出来的页面收掉——别再来一次。
+        // 上游 3.4.2：建链防护窗口 12s → 20s 硬超时兜底（防持续「断开—重连」）
         val now = SystemClock.elapsedRealtime()
-        if (now - linkingAt < 12000L) {
-            log("建链：上一次还在进行中（${now - linkingAt}ms 前），跳过本次")
+        if (now - linkingAt < 20000L) {
+            log("建链：上一次还在进行中（${now - linkingAt}ms 前，20s 硬超时内），跳过本次")
             return false
         }
         linkingAt = now
@@ -1805,6 +1764,22 @@ object PanelInjector {
         }
         handshakeDone = false
         val t0 = SystemClock.elapsedRealtime()
+        // 上游 3.4.2：经典设备（如布丁 Pudding）直接走 RFCOMM/SPP，
+        // 别再空等 GATT 连接超时（约 50 秒）之后才回退
+        val isClassic = runCatching { dev.type == android.bluetooth.BluetoothDevice.DEVICE_TYPE_CLASSIC }
+            .getOrDefault(false)
+        if (isClassic) {
+            log("建链：经典设备 ${dev.name ?: "?"}（${dev.address}）直接走 RFCOMM/SPP")
+            return try {
+                client.connect(dev)
+                log("RFCOMM 已连上 ${client.deviceAddress}")
+                linkingAt = 0L
+                true
+            } catch (t: Throwable) {
+                log("RFCOMM 失败: ${t.javaClass.simpleName}: ${t.message}")
+                false
+            }
+        }
         log("建链：先试 GATT（目标 ${dev.address} ${dev.name ?: "?"}）")
         if (client.connectGatt(ctx, dev)) {
             log("GATT 就绪 ${client.deviceAddress}，用时 ${SystemClock.elapsedRealtime() - t0}ms")
@@ -1888,11 +1863,17 @@ object PanelInjector {
 
         // ★ 官方 scheduleInitialQueries 的 1200ms 前置之后，第一件事就是查电量，
         //   紧接着 HeadsetDetectService 每 30 秒再刷一次。这里原样照做。
-        try {
-            val ok = client.fetchBatteryLevels()
-            log("电量查询 sent=$ok")
-        } catch (t: Throwable) {
-            log("电量查询失败: ${t.javaClass.simpleName}")
+        // 上游 3.4.3：能力表没有 0x0D 的设备别发无用查询（之前一次会话刷出几十条没回包的请求）
+        if (supportsBattery()) {
+            try {
+                val ok = client.fetchBatteryLevels()
+                log("电量查询 sent=$ok")
+            } catch (t: Throwable) {
+                log("电量查询失败: ${t.javaClass.simpleName}")
+            }
+        } else {
+            log("电量：能力表没有 BATTERY(0x0D)，跳过查询，显示获取失败")
+            refreshBatteryText()
         }
         // 官方 scheduleInitialQueries 里同一批还调了 DeviceControlBridge.fetchAll() → fetchSpatial + fetchHeadTracking
         // ★ 两条查询之间必须留间隔：GATT 写入队列一次只吃一条，紧挨着发会被「命令队列忙」拒掉
@@ -1937,16 +1918,6 @@ object PanelInjector {
                 return
             }
             log("指示灯查询 sent=${client.fetchLed(profile.ledFeature)}")
-        }
-        if (supportsCodec()) {
-            for (which in 0..2) {
-                try {
-                    Thread.sleep(150)
-                } catch (t: InterruptedException) {
-                    return
-                }
-                log("编解码器查询 ${client.codecLabel(which)} sent=${client.fetchCodec(which)}")
-            }
         }
         startBattPolling()
     }
@@ -2059,46 +2030,6 @@ object PanelInjector {
         }
     }
 
-    private fun refreshCodecSwitches() {
-        val list = codecSwitches ?: return
-        codecSyncing = true
-        try {
-            for ((which, sw) in list) {
-                sw.isChecked = when (which) {
-                    0 -> codecLc3
-                    1 -> codecLdac
-                    else -> codecLhdc
-                }
-            }
-        } finally {
-            codecSyncing = false
-        }
-    }
-
-    private fun onCodecToggle(which: Int, on: Boolean) {
-        val c = codecSwitches?.firstOrNull()?.second?.context ?: return
-        when (which) {
-            0 -> codecLc3 = on
-            1 -> codecLdac = on
-            else -> codecLhdc = on
-        }
-        refreshCodecSwitches()
-        worker.execute {
-            try {
-                if (!ensureLink(c)) {
-                    toast(c, "耳机链路没连上，稍等一下再点")
-                    return@execute
-                }
-                handshake()
-                log("编解码器 ${client.codecLabel(which)} → ${if (on) "开" else "关"}")
-                client.setCodec(which, on)
-                Thread.sleep(250)
-                client.fetchCodec(which)
-            } catch (t: Throwable) {
-                log("设置编解码器失败: ${t.javaClass.simpleName}: ${t.message}")
-            }
-        }
-    }
 
     private fun applyBattery(left: Int, right: Int, case: Int) {
         battReported = true
@@ -2128,7 +2059,11 @@ object PanelInjector {
                 val r = if (rightOnline) "$battRight%" else "离线"
                 // 还没拿到任何电量时显示「获取中」——卡片可能比蓝牙连接先弹出来
                 //（扫描发现即弹），这段时间总得让人知道我们在干活，而不是显示假的 0%。
-                v.text = if (!battReported) "电量获取中…" else "左耳 $l · 右耳 $r"
+                v.text = when {
+                    !supportsBattery() -> "电量获取失败"
+                    !battReported -> "电量获取中…"
+                    else -> "左耳 $l · 右耳 $r"
+                }
             } catch (t: Throwable) {
             }
         }
@@ -2155,8 +2090,16 @@ object PanelInjector {
         val f = client.features
         return if (f.isEmpty()) profile.hasLed else Capabilities.hasLed(f)
 }
-    /** 编解码器开关：只认设备自报的能力位图（没有档案兜底，位图没回来就不显示） */
-    private fun supportsCodec(): Boolean = Capabilities.hasCodec(client.features)
+    /**
+     * 有没有电量 feature（0x0D）。位图还没回来时先当作「可能有」，
+     * 位图到了且确实没有就不再查询，电量位置显示「电量获取失败」。
+     * （上游 3.4.3 在没有 0x0D 时会改读系统 Battery Service；这里不做——
+     *   系统卡片左上角已经有系统电量了，再显示一遍就是重复。）
+     */
+    private fun supportsBattery(): Boolean {
+        val f = client.features
+        return f.isEmpty() || GaiaProtocol.F_BATTERY in f
+    }
 
     /**
      * 该不该建「空间音频」那一块。
@@ -2189,13 +2132,17 @@ object PanelInjector {
     /** 官方 HeadsetDetectService 每 30 秒刷一次电量，这里同频 */
     private fun startBattPolling() {
         if (battPolling) return
+        if (!supportsBattery()) {
+            log("电量轮询不启动：能力表没有 BATTERY(0x0D)")
+            return
+        }
         battPolling = true
         val r = object : Runnable {
             override fun run() {
                 // 已经被停掉了就不要再续期（否则 removeCallbacks 之后还会被自己拉起来）
                 if (!battPolling) return
                 try {
-                    if (client.isConnected) client.fetchBatteryLevels()
+                    if (client.isConnected && supportsBattery()) client.fetchBatteryLevels()
                 } catch (t: Throwable) {
                 }
                 if (!battPolling) return

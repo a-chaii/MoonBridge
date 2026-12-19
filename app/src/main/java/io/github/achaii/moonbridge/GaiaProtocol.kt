@@ -56,17 +56,6 @@ object GaiaProtocol {
     const val DAC_SET_GAIN = 2
     const val LED_GET_STATE = 1
     const val LED_SET_STATE = 2
-    /**
-     * 蓝牙编解码器开关（上游 3.4.3，feature F_CODEC_TYPE=0x10）：
-     *   GET：1=LC3  2=LDAC  5=LHDC      ← 与 SET 不同号！
-     *   SET：3=LC3  4=LDAC  6=LHDC      payload[0] = 1 开 / 0 关
-     */
-    const val CODEC_GET_LC3 = 1
-    const val CODEC_GET_LDAC = 2
-    const val CODEC_SET_LC3 = 3
-    const val CODEC_SET_LDAC = 4
-    const val CODEC_GET_LHDC = 5
-    const val CODEC_SET_LHDC = 6
 
     // ANC 命令
     const val ANC_GET_MODE = 3

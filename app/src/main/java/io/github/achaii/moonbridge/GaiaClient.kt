@@ -57,8 +57,6 @@ class GaiaClient {
     var onGain: ((dev: Int) -> Unit)? = null
     /** 指示灯开关回报 */
     var onLed: ((on: Boolean) -> Unit)? = null
-    /** 蓝牙编解码器开关回报：which 0=LC3 1=LDAC 2=LHDC */
-    var onCodec: ((which: Int, on: Boolean) -> Unit)? = null
 
     val isConnected: Boolean
         get() = gatt?.isReady() == true || transport?.isReady() == true
@@ -171,7 +169,6 @@ class GaiaClient {
             parseFeatures(pdu)
             parseGain(pdu)
             parseLed(pdu)
-            parseCodec(pdu)
         } catch (t: Throwable) {
             log("解析回包失败: ${t.message}")
         }
@@ -196,55 +193,6 @@ fun fetchGain(feature: Int = GaiaProtocol.F_DAC_GAIN): Boolean =
         feature, GaiaProtocol.LED_SET_STATE, byteArrayOf((if (on) 1 else 0).toByte())
     )
 
-    // 蓝牙编解码器开关（上游 3.4.3，feature 0x10）：GET 1/2/5，SET 3/4/6，payload 单字节
-    fun fetchCodec(which: Int): Boolean = sendCommand(
-        GaiaProtocol.F_CODEC_TYPE, codecGetCmd(which)
-    )
-
-    fun setCodec(which: Int, on: Boolean): Boolean = sendCommand(
-        GaiaProtocol.F_CODEC_TYPE, codecSetCmd(which), byteArrayOf((if (on) 1 else 0).toByte())
-    )
-
-    private fun codecGetCmd(which: Int): Int = when (which) {
-        0 -> GaiaProtocol.CODEC_GET_LC3
-        1 -> GaiaProtocol.CODEC_GET_LDAC
-        else -> GaiaProtocol.CODEC_GET_LHDC
-    }
-
-    private fun codecSetCmd(which: Int): Int = when (which) {
-        0 -> GaiaProtocol.CODEC_SET_LC3
-        1 -> GaiaProtocol.CODEC_SET_LDAC
-        else -> GaiaProtocol.CODEC_SET_LHDC
-    }
-
-    private fun parseCodec(pdu: ByteArray) {
-        if (pdu.size < 5) return
-        val vendor = ((pdu[0].toInt() and 0xFF) shl 8) or (pdu[1].toInt() and 0xFF)
-        if (vendor != 0x001D) return
-        val cmdValue = ((pdu[2].toInt() and 0xFF) shl 8) or (pdu[3].toInt() and 0xFF)
-        val feature = cmdValue shr 9
-        val type = (cmdValue shr 7) and 0x03
-        val cmd = cmdValue and 0x7F
-        if (type != GaiaProtocol.TYPE_RESP) return
-        if (feature != GaiaProtocol.F_CODEC_TYPE) return
-        // 回包可能用 GET 号，也可能用 SET 号（固件不一）——两组都认
-        val which = when (cmd) {
-            GaiaProtocol.CODEC_GET_LC3, GaiaProtocol.CODEC_SET_LC3 -> 0
-            GaiaProtocol.CODEC_GET_LDAC, GaiaProtocol.CODEC_SET_LDAC -> 1
-            GaiaProtocol.CODEC_GET_LHDC, GaiaProtocol.CODEC_SET_LHDC -> 2
-            else -> -1
-        }
-        if (which < 0) return
-        val on = (pdu[4].toInt() and 0xFF) != 0
-        log("设备回报编解码器：${codecLabel(which)} = ${if (on) "开" else "关"}")
-        onCodec?.invoke(which, on)
-    }
-
-    fun codecLabel(which: Int): String = when (which) {
-        0 -> "LC3"
-        1 -> "LDAC"
-        else -> "LHDC"
-    }
     private fun parseGain(pdu: ByteArray) {
         if (pdu.size < 5) return
         val vendor = ((pdu[0].toInt() and 0xFF) shl 8) or (pdu[1].toInt() and 0xFF)
