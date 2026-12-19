@@ -36,4 +36,4 @@
     （**不用**上游的系统 Battery Service 方案 —— OPPO 卡片左上角已有系统电量，重复显示很蠢）
   - ✅ 经典设备直走 RFCOMM/SPP（跳过 GATT 空等）、建链防护窗口 12s → 20s 硬超时
   - ✅ （已完成）布丁增益反向 [2,1,0]、布丁增益/LED feature 0x1E/0x26
-- [ ] **5. 汇总检查后推送 GitHub 并发版**
+- [x] **5. 汇总检查后推送 GitHub 并发版** → v0.9.16 Release 已发（CI success，`MoonBridge-0.9.16.apk` + `.md5`）
