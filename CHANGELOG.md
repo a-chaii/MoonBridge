@@ -1,0 +1,47 @@
+# 更新日志（MoonBridge）
+
+> 每个版本的安装包见 [Releases](https://github.com/a-chaii/MoonBridge/releases)。
+> 0.9.4 之前的改动没有单独记录过 Release。
+
+## 0.9.16 — versionCode 36
+
+**ColorOS 17「设备空间」适配**
+- 详情页 Activity 改名 `PluginPanelHostActivity` 后仍可注入；自动弹窗同步改用新类名（旧名兜底）
+- 顶部耳机头图改为查找 `BlueToothCardView → bt_heaset_imageView`（BottomSheet 窗口里），不再依赖列表第 0 格
+- 面板卡片中空的宿主行不再误触跳转「音频设备设置」
+
+**新增：蓝牙编码状态卡**
+- 模块 App 新增「蓝牙编码」：手工点刷新，一次读取当前编解码器 / 采样率 / 位深 / 码率模式（自适应 ABR）
+- 不做定时轮询，只在面板绑定、自动弹窗和手动刷新时读一次
+
+**新增：默认采样率**
+- 可选跟随系统 / 48 / 96 / 192 kHz；耳机连接时由模块通过宿主特权 `setCodecConfigPreference` 自动下发
+- 注：ColorOS 17 把 ABR 自适应码率锁在 native 蓝牙栈，本模块无法改固定码率（实验开关默认关）
+
+**修复与同步**
+- 修复 Space Travel 2 Ultra 档位控制无效（V2 无档案设备改为恒等映射）
+- 修复布丁增益方向反了（低/中/高 → 2/1/0）、布丁增益/指示灯 feature 改为 0x1E / 0x26
+- 同步上游 MoonEar：设备名回退（Intent → 系统名 → 已配对名）、无 BATTERY(0x0D) 设备不再发电量查询并显示「电量获取失败」、经典蓝牙设备直走 RFCOMM/SPP、建链 20 秒硬超时
+- 液态玻璃 / 毛玻璃等 UI 不跟随上游
+
+## 0.9.7 — versionCode 25
+
+- 修复点击注入卡片会跳进「音频设备设置」详情页
+- 修复布丁增益方向反了（低/中/高 → 2/1/0）、布丁增益/指示灯 feature 改为 0x1E / 0x26
+- 适配 ColorOS 17 设备空间改版：详情页新类名、注入位置、头图位置（起始于 0.9.6，0.9.7 收尾）
+
+## 0.9.6 — versionCode 24
+
+- 修复 ColorOS 17 设备空间改版后 UI 注入失效：详情页 Activity 由 `BlueToothDetailActivity` 改名 `PluginPanelHostActivity`，hook 同时尝试新旧类名
+- 新增条目诊断日志（`条目 N: 类名 child=… text=[…]`）
+
+## 0.9.5 — versionCode 23
+
+- 修复 Space Travel 2 Ultra 档位控制无效（ANC_V2 无档案设备改为恒等映射）
+- 新增 ANC 诊断日志（型号 / 档案 / features / 档位映射）
+- 新增 GitHub Actions 自动发版流水线（打 `v*` 标签或手动触发即构建并上传 APK + md5）
+
+## 0.9.4 — versionCode 22
+
+- 首个建立 GitHub Release 的版本（此前只有源码，没有发布安装包）
+- 仓库移除 `apk/` 目录，安装包统一放 Releases
