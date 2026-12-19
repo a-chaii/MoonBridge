@@ -22,7 +22,12 @@
   - ✅ 顺手修：`AutoPopup` 详情页类名新名 `PluginPanelHostActivity` 优先、旧名兜底
   - ✅ 真机验证（21:14）：`mCodecConfig` 变成 `0x20(192000)`；日志 `setCodecConfigPreferenceNative … LHDC` → `BTIF_AV_RECONFIGURE_REQ_EVT` 成功
     - 踩坑：`BluetoothCodecConfig` 构造器采样率参数是位掩码（192k=0x20），传裸 192000 会被判 `invalid codec (0x2ee00)`
-  - [ ] 码率锁定：仍受 native 限制，待试「清 bit15 拼固定码率 config」这一把
+  - [x] 码率锁定：**试过了，native 级锁死，Java 层做不了**（0.9.14 实测 21:19）
+    - 清 bit15 下发后 native 日志：`soc_bta_av_update_codec_config: target codec: … codec_specific_1: 9`
+      → 紧接着 `Config didn't change, returning.`（native 把 ABR 位归一化后判为「没变化」，直接丢弃）
+    - 流重启时 encoder 自己 `a2dp_vendor_lhdcv5_feeding_reset: reset ABR!`，配置回 `32777(0x8009)`
+    - → 结论：ABR 由 `oplus_lhdc_encoder_dynamic_abr_logic.cc` / vendor LHDCv5 encoder 强制，**只能另起 Zygisk/native hook 才可能改**；
+      保留「试固定码率（实验）」开关但默认关，状态卡如实显示「自适应（ABR）」
 - [ ] **4. 同步上游 MoonEar 3.4.2–3.5.0（不含液态玻璃/毛玻璃 UI）**
   - GAIA codec 开关（feature 0x10，读 1/2/5、写 3/4/6：LC3/LDAC/LHDC）
   - `connectedDeviceName` 回退链（已连接名 → 扫描缓存名 → 已配对名）
