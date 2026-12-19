@@ -116,6 +116,8 @@ object PanelInjector {
 
     /** 观察到的绑定位置（只用来打诊断日志） */
     private val seenPositions = HashSet<Int>()
+    /** 已经打过「条目描述」日志的位置 */
+    private val seenDesc = HashSet<Int>()
 
     private val worker = Executors.newSingleThreadExecutor()
     private val client = GaiaClient()
@@ -338,7 +340,22 @@ object PanelInjector {
      * 拿不到类（宿主改名）就只是不设门禁 —— 这种情况下按「未知设备」处理，不动面板。
      */
     private fun hookDetailIntent(loader: ClassLoader) {
-        val cls = loadClass("com.oplus.mydevices.bluetooth.BlueToothDetailActivity", loader) ?: return
+        // ColorOS 17（设备空间 17.x）把面板 Activity 改成了 PluginPanelHostActivity
+        // （action=com.oplus.mydevices.ACTION_DEVICE_DETAILED_PANEL），旧名 BlueToothDetailActivity 已不存在。
+        // 之前只挂旧名 → readDevice 永远不执行 → deviceTitle=null → allowed()=false → 注入静默失效。
+        // 两个名字都试：新名优先，旧版 ColorOS 仍能命中旧名。
+        for (name in arrayOf(
+            "com.oplus.mydevices.bluetooth.PluginPanelHostActivity",
+            "com.oplus.mydevices.bluetooth.BlueToothDetailActivity"
+        )) {
+            val cls = loadClass(name, loader) ?: continue
+            hookOneDetail(cls)
+            return
+        }
+        log("✗ 找不到面板 Activity（新名 PluginPanelHostActivity / 旧名 BlueToothDetailActivity 都没有），注入门禁会一直关着")
+    }
+
+    private fun hookOneDetail(cls: Class<*>) {
         val cb = object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 try {
@@ -547,6 +564,15 @@ object PanelInjector {
             if (param.thisObject !== target) return
             try {
                 val pos = param.args[1] as? Int ?: return
+                // 新 UI 诊断：每个位置第一次绑定时，把 itemView 的类名和里面的文字打出来
+                // （ColorOS 17 的列表条目从 7 条变成 5 条、布局换成 COUI* 液态玻璃控件，slot 是否还空要看这个）
+                if (seenDesc.add(pos)) {
+                    try {
+                        val h = param.args[0]
+                        if (h != null) itemViewOf(h)?.let { log("条目 $pos: ${describeItem(it)}") }
+                    } catch (t: Throwable) {
+                    }
+                }
                 // 顶部耳机产品图：绑定时顺手换掉（失败只打日志，不影响宿主）
                 if (pos == ICON_POS && pos != slot()) {
                     if (!allowed()) return
@@ -624,6 +650,25 @@ object PanelInjector {
         }
         log("✗ 找不到 holder 的 itemView 字段")
         return null
+    }
+
+    /** 诊断用：一行描述 itemView（类名 + 里面的文字 + 子 View 数） */
+    private fun describeItem(v: View, depth: Int = 0): String {
+        val texts = ArrayList<String>()
+        collectTexts(v, texts, depth)
+        val child = (v as? ViewGroup)?.childCount ?: 0
+        return "${v.javaClass.simpleName} child=$child text=[${texts.joinToString(" | ").take(120)}]"
+    }
+
+    private fun collectTexts(v: View, out: MutableList<String>, depth: Int) {
+        if (depth > 5 || out.size >= 4) return
+        if (v is TextView) {
+            val t = v.text?.toString()
+            if (!t.isNullOrBlank()) out.add(t)
+        }
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) collectTexts(v.getChildAt(i), out, depth + 1)
+        }
     }
 
     private fun findOurCard(g: ViewGroup): View? {
