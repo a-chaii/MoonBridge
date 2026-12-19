@@ -20,7 +20,8 @@
   - ✅ 状态显示：`CodecProbe` 解析 → 广播 `CODEC_STATUS` → 模块 App「蓝牙编码」卡（事件驱动 + 手动刷新，不定时轮询）
   - ✅ 默认采样率：`setCodecConfigPreference` 下发（48/96/192k），连接时一次、30s 内不重复
   - ✅ 顺手修：`AutoPopup` 详情页类名新名 `PluginPanelHostActivity` 优先、旧名兜底
-  - [ ] 真机验证状态卡 / 采样率下发
+  - ✅ 真机验证（21:14）：`mCodecConfig` 变成 `0x20(192000)`；日志 `setCodecConfigPreferenceNative … LHDC` → `BTIF_AV_RECONFIGURE_REQ_EVT` 成功
+    - 踩坑：`BluetoothCodecConfig` 构造器采样率参数是位掩码（192k=0x20），传裸 192000 会被判 `invalid codec (0x2ee00)`
   - [ ] 码率锁定：仍受 native 限制，待试「清 bit15 拼固定码率 config」这一把
 - [ ] **4. 同步上游 MoonEar 3.4.2–3.5.0（不含液态玻璃/毛玻璃 UI）**
   - GAIA codec 开关（feature 0x10，读 1/2/5、写 3/4/6：LC3/LDAC/LHDC）
