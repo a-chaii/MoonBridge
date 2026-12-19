@@ -36,6 +36,11 @@ object CodecProbe {
     @Volatile
     private var lastApplyAt = 0L
 
+    @Volatile
+    private var lastFixedKey = ""
+    @Volatile
+    private var lastFixedAt = 0L
+
     private fun log(s: String) = XposedBridge.log("$TAG $s")
 
     fun probe(ctx: Context, tag: String) {
@@ -78,6 +83,7 @@ object CodecProbe {
                             if (cfg != null) {
                                 publish(ctx, buildJson(st, cfg))
                                 applyDefaultSampleRate(proxy, d, cfg)
+                                applyFixedBitrate(proxy, d, cfg)
                             }
                         }
                     } catch (t: Throwable) {
@@ -240,7 +246,39 @@ object CodecProbe {
         }
     }
 
-    private fun buildConfigLike(cfg: Any, sampleRate: Int): Any? {
+    /**
+     * 「试固定码率」：用户开了这个开关且当前 specific1 的 bit15(ABR) 是 1 →
+     * 清掉 bit15 再下发（例如 0x8009 → 0x0009），看 native 接不接。
+     * 上次实测 native 对「码率数值」会 ignore；这里赌的是换一种表达方式能不能过。
+     * 失败也没副作用：当前配置不变，状态卡照常显示 ABR。
+     */
+    private fun applyFixedBitrate(proxy: BluetoothProfile, device: android.bluetooth.BluetoothDevice, cfg: Any) {
+        if (!SettingsSync.forceFixed()) return
+        val sp1 = longOf(cfg, "getCodecSpecific1", "mCodecSpecific1")
+        if (sp1 and 0x8000L == 0L) return // 已经是固定码率
+        val key = "${device.address}:fixed"
+        val now = System.currentTimeMillis()
+        if (key == lastFixedKey && now - lastFixedAt < 30_000L) return
+        lastFixedKey = key
+        lastFixedAt = now
+        try {
+            val rateMask = intOf(cfg, "getSampleRate", "mSampleRate")
+            val newSp1 = sp1 and 0x7FFFL
+            val newCfg = buildConfigLike(cfg, rateMask, newSp1) ?: run {
+                log("固定码率：拼不出 BluetoothCodecConfig，跳过")
+                return
+            }
+            XposedHelpers.callMethod(proxy, "setCodecConfigPreference", device, newCfg)
+            log("固定码率：下发 specific1 0x${sp1.toString(16)} → 0x${newSp1.toString(16)}（${device.address}）")
+        } catch (t: Throwable) {
+            log(
+                "固定码率：下发失败 ${t.javaClass.simpleName}: ${t.message} " +
+                    "(cause=${t.cause?.javaClass?.simpleName}: ${t.cause?.message})"
+            )
+        }
+    }
+
+    private fun buildConfigLike(cfg: Any, sampleRate: Int, sp1Override: Long? = null): Any? {
         val cls = cfg.javaClass
         val ctor = cls.declaredConstructors.firstOrNull { c ->
             val p = c.parameterTypes
@@ -258,7 +296,7 @@ object CodecProbe {
             sampleRate,
             intOf(cfg, "getBitsPerSample", "mBitsPerSample"),
             intOf(cfg, "getChannelMode", "mChannelMode"),
-            longOf(cfg, "getCodecSpecific1", "mCodecSpecific1"),
+            sp1Override ?: longOf(cfg, "getCodecSpecific1", "mCodecSpecific1"),
             longOf(cfg, "getCodecSpecific2", "mCodecSpecific2"),
             longOf(cfg, "getCodecSpecific3", "mCodecSpecific3"),
             longOf(cfg, "getCodecSpecific4", "mCodecSpecific4")

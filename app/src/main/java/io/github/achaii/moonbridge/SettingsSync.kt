@@ -51,6 +51,9 @@ object SettingsSync {
     /** 默认蓝牙采样率：0 = 跟随系统，其他 = 48000 / 96000 / 192000 */
     @Volatile
     private var cachedRate = 0
+    /** 试固定码率（默认关） */
+    @Volatile
+    private var cachedFixed = false
     @Volatile
     private var cachedMtime = -1L
 
@@ -69,6 +72,7 @@ object SettingsSync {
                 cachedWind = o.optBoolean("showWind", true)
                 cachedGain = o.optBoolean("showGain", true)
                 cachedRate = o.optInt("sampleRate", 0)
+                cachedFixed = o.optBoolean("forceFixed", false)
                 cachedMtime = settingsFile(app).lastModified()
                 log("设置已更新：弹窗=$cachedPopup 提速=$cachedFast 抗风噪=$cachedWind 增益=$cachedGain 采样率=$cachedRate")
                 // 顺手把「要不要常驻扫描」告诉 GMS 那边（它在另一个进程，读不到这份文件）
@@ -137,6 +141,12 @@ object SettingsSync {
         return cachedGain
     }
 
+    /** 是否在连接时尝试清掉 ABR 位（固定码率） */
+    fun forceFixed(): Boolean {
+        reloadIfChanged()
+        return cachedFixed
+    }
+
     /** 默认蓝牙采样率：0 = 跟随系统（不下发） */
     fun defaultSampleRate(): Int {
         reloadIfChanged()
@@ -156,6 +166,7 @@ object SettingsSync {
         cachedWind = o.optBoolean("showWind", true)
         cachedGain = o.optBoolean("showGain", true)
         cachedRate = o.optInt("sampleRate", 0)
+        cachedFixed = o.optBoolean("forceFixed", false)
     }
 
     /**

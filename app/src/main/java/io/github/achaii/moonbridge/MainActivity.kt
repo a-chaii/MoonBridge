@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var ivIconPreview: ImageView
     private lateinit var tvCodecStatus: TextView
     private lateinit var tvSampleRate: TextView
+    private lateinit var tvFixedBitrate: TextView
     /** 注入端广播回来的编解码器状态（只在这个界面活着时收） */
     private val codecReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: android.content.Context, i: Intent) {
@@ -68,6 +69,9 @@ class MainActivity : Activity() {
             toast("已请注入端读取（设备空间进程要在运行）")
         }
         findViewById<View>(R.id.rowSampleRate).setOnClickListener { pickSampleRate() }
+        tvFixedBitrate = findViewById(R.id.tvFixedBitrate)
+        findViewById<View>(R.id.rowFixedBitrate).setOnClickListener { toggleFixedBitrate() }
+        refreshFixedRow()
         refreshSampleRateRow()
         refreshCodecStatus()
         try {
@@ -155,6 +159,7 @@ class MainActivity : Activity() {
         super.onResume()
         refreshIconRow()
         refreshSampleRateRow()
+        refreshFixedRow()
         refreshCodecStatus()
     }
 
@@ -199,6 +204,39 @@ class MainActivity : Activity() {
             48000, 96000, 192000 -> "连上耳机后自动设为 ${hz / 1000} kHz"
             else -> "跟随系统（不干预）"
         }
+    }
+
+    private fun refreshFixedRow() {
+        tvFixedBitrate.text = if (SettingsStore.forceFixed(this)) {
+            "开：连接时把 specific1 的 bit15 清掉下发（看 native 接不接）"
+        } else {
+            "关（系统锁着 ABR 自适应码率）"
+        }
+    }
+
+    private fun toggleFixedBitrate() {
+        val on = !SettingsStore.forceFixed(this)
+        if (!on) {
+            SettingsStore.setForceFixed(this, false)
+            refreshFixedRow()
+            toast("已关掉固定码率实验")
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("试固定码率（实验）")
+            .setMessage(
+                "会把当前配置里 specific1 的 bit15（ABR 标志）清成 0 再下发给蓝牙。\n\n" +
+                    "· 成功：状态卡变成「固定码率」\n" +
+                    "· 失败：系统仍然自适应，不会有副作用\n\n" +
+                    "连接时会触发一次，也可以在设备空间里点刷新触发。"
+            )
+            .setPositiveButton("试试") { _, _ ->
+                SettingsStore.setForceFixed(this, true)
+                refreshFixedRow()
+                toast("已开启，点一次「刷新状态」看结果")
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun pickSampleRate() {

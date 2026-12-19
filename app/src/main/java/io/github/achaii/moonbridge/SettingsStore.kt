@@ -71,6 +71,14 @@ object SettingsStore {
         pushSettings(c)
     }
 
+    /** 试固定码率：下发时把 specific1 的 bit15(ABR) 清掉，看 native 接不接 */
+    fun forceFixed(c: Context): Boolean = prefs(c).getBoolean("forceFixed", false)
+
+    fun setForceFixed(c: Context, on: Boolean) {
+        prefs(c).edit().putBoolean("forceFixed", on).apply()
+        pushSettings(c)
+    }
+
     /** 请注入端立刻读一次蓝牙编解码器状态（只读，结果走 CODEC_STATUS 广播回来） */
     fun requestCodecStatus(c: Context) {
         send(c, CodecProbe.ACT_CODEC_REFRESH, "{}")
@@ -113,7 +121,7 @@ object SettingsStore {
             "\"autoPopup\":${autoPopup(c)}," +
             "\"fastPopup\":${fastPopup(c)}," +
             "\"showWind\":${showWind(c)}," +
-            "\"showGain\":${showGain(c)},\"sampleRate\":${sampleRate(c)}" +
+            "\"showGain\":${showGain(c)},\"sampleRate\":${sampleRate(c)},\"forceFixed\":${forceFixed(c)}" +
             "}"
         send(c, ACT_SETTINGS, json)
     }
