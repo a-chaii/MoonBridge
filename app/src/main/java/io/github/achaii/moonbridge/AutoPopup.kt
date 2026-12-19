@@ -41,6 +41,8 @@ object AutoPopup {
 
     private const val PKG = "com.heytap.mydevices"
     private const val CLS_DETAIL = "com.oplus.mydevices.bluetooth.BlueToothDetailActivity"
+    /** ColorOS 17 起详情页改名，新名优先、旧名兜底 */
+    private const val CLS_DETAIL_NEW = "com.oplus.mydevices.bluetooth.PluginPanelHostActivity"
     private const val ACT_DETAIL = "com.oplus.mydevices.ACTION_DEVICE_DETAILED_PANEL"
     /** 官方 extra 里的 device_secondary_type（蓝牙耳机固定值） */
     private const val SECONDARY_TYPE = 2000
@@ -130,6 +132,8 @@ object AutoPopup {
         registerFoundReceiver(app, process)
         // 把「提速弹窗」开关同步给 GMS（它默认不扫，得我们告诉它）
         SettingsSync.sendFastConfig(app)
+        // 探测：宿主有没有 BLUETOOTH_PRIVILEGED，能不能读到 A2DP 编解码器状态
+        CodecProbe.probe(app, "bind")
     }
 
     /**
@@ -402,6 +406,18 @@ object AutoPopup {
         }
     }
 
+    /** ColorOS 17 起详情页从 BlueToothDetailActivity 改名 PluginPanelHostActivity；两个都试，新的优先 */
+    private fun detailClass(c: Context): String {
+        for (name in listOf(CLS_DETAIL_NEW, CLS_DETAIL)) {
+            try {
+                c.packageManager.getActivityInfo(android.content.ComponentName(PKG, name), 0)
+                return name
+            } catch (t: Throwable) {
+            }
+        }
+        return CLS_DETAIL
+    }
+
     private fun startPanel(mac: String, title: String, reason: String) {
         val c = appCtx
         if (c == null) {
@@ -410,8 +426,9 @@ object AutoPopup {
         }
         val profileKey = MoondropProfile.ofOrDefault(title).key
         val modelId = MODEL_IDS[profileKey]
+        val cls = detailClass(c)
         val i = Intent().apply {
-            setClassName(PKG, CLS_DETAIL)
+            setClassName(PKG, cls)
             action = ACT_DETAIL
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra("device_connect_state", 2)
@@ -429,9 +446,11 @@ object AutoPopup {
             lastFireMac = mac
             lastFireMacAt = System.currentTimeMillis()
             log(
-                "自动弹窗：已启动 $CLS_DETAIL（$reason）" +
+                "自动弹窗：已启动 $cls（$reason）" +
                     " 标题=$title 档案=$profileKey model_id=${modelId ?: "(省略)"} mac=$mac"
             )
+            // 连上就顺手读一次编码器状态（顺便按「默认采样率」下发），不当定时任务用
+            CodecProbe.probe(c, "fire")
         } catch (t: Throwable) {
             log("自动弹窗：startActivity 被拒 ${t.javaClass.simpleName}: ${t.message}")
         }

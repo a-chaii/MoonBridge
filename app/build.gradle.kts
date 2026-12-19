@@ -10,8 +10,8 @@ android {
         applicationId = "io.github.achaii.moonbridge"
         minSdk = 24
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.9.7"
+        versionCode = 31
+        versionName = "0.9.11"
         vectorDrawables {
             useSupportLibrary = true
         }

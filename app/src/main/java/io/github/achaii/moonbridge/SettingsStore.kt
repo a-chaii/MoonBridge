@@ -63,6 +63,19 @@ object SettingsStore {
         pushSettings(c)
     }
 
+    /** 默认蓝牙采样率：0 = 跟随系统 */
+    fun sampleRate(c: Context): Int = prefs(c).getInt("sampleRate", 0)
+
+    fun setSampleRate(c: Context, hz: Int) {
+        prefs(c).edit().putInt("sampleRate", hz).apply()
+        pushSettings(c)
+    }
+
+    /** 请注入端立刻读一次蓝牙编解码器状态（只读，结果走 CODEC_STATUS 广播回来） */
+    fun requestCodecStatus(c: Context) {
+        send(c, CodecProbe.ACT_CODEC_REFRESH, "{}")
+    }
+
     /** 自动弹窗开关（默认开） */
     fun autoPopup(c: Context): Boolean = prefs(c).getBoolean(K_POPUP, true)
 
@@ -100,7 +113,7 @@ object SettingsStore {
             "\"autoPopup\":${autoPopup(c)}," +
             "\"fastPopup\":${fastPopup(c)}," +
             "\"showWind\":${showWind(c)}," +
-            "\"showGain\":${showGain(c)}" +
+            "\"showGain\":${showGain(c)},\"sampleRate\":${sampleRate(c)}" +
             "}"
         send(c, ACT_SETTINGS, json)
     }

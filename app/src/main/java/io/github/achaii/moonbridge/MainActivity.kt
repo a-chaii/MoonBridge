@@ -30,6 +30,18 @@ class MainActivity : Activity() {
     private lateinit var switchGain: MaterialSwitch
     private lateinit var tvIconState: TextView
     private lateinit var ivIconPreview: ImageView
+    private lateinit var tvCodecStatus: TextView
+    private lateinit var tvSampleRate: TextView
+    /** 注入端广播回来的编解码器状态（只在这个界面活着时收） */
+    private val codecReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: Intent) {
+            val json = i.getStringExtra("json") ?: return
+            getSharedPreferences("moonbridge", MODE_PRIVATE).edit()
+                .putString("codecStatusJson", json).apply()
+            refreshCodecStatus()
+        }
+    }
+    private var codecReceiverOn = false
 
     /** 选好型号后，等系统图片选择器回来的那个 key */
     private var pendingKey: String? = null
@@ -49,6 +61,25 @@ class MainActivity : Activity() {
         switchGain = findViewById(R.id.switchGain)
         tvIconState = findViewById(R.id.tvIconState)
         ivIconPreview = findViewById(R.id.ivIconPreview)
+        tvCodecStatus = findViewById(R.id.tvCodecStatus)
+        tvSampleRate = findViewById(R.id.tvSampleRate)
+        findViewById<View>(R.id.rowCodecRefresh).setOnClickListener {
+            SettingsStore.requestCodecStatus(this)
+            toast("已请注入端读取（设备空间进程要在运行）")
+        }
+        findViewById<View>(R.id.rowSampleRate).setOnClickListener { pickSampleRate() }
+        refreshSampleRateRow()
+        refreshCodecStatus()
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(codecReceiver, android.content.IntentFilter(CodecProbe.ACT_CODEC_STATUS), 0x2)
+            } else {
+                registerReceiver(codecReceiver, android.content.IntentFilter(CodecProbe.ACT_CODEC_STATUS))
+            }
+            codecReceiverOn = true
+        } catch (t: Throwable) {
+            toast("状态接收器注册失败：${t.javaClass.simpleName}")
+        }
 
         // 先设值再挂监听，否则初始化会触发一次「用户改动」
         switchPopup.isChecked = SettingsStore.autoPopup(this)
@@ -123,6 +154,71 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshIconRow()
+        refreshSampleRateRow()
+        refreshCodecStatus()
+    }
+
+    override fun onDestroy() {
+        if (codecReceiverOn) {
+            runCatching { unregisterReceiver(codecReceiver) }
+        }
+        super.onDestroy()
+    }
+
+    // ---------------- 蓝牙编码 ----------------
+    /** 把注入端广播来的 JSON 拼成一句人话 */
+    private fun refreshCodecStatus() {
+        val raw = getSharedPreferences("moonbridge", MODE_PRIVATE).getString("codecStatusJson", null)
+        if (raw.isNullOrEmpty()) {
+            tvCodecStatus.text = "连上耳机后，点「刷新状态」读一次"
+            return
+        }
+        val o = runCatching { org.json.JSONObject(raw) }.getOrNull()
+        if (o == null) {
+            tvCodecStatus.text = "状态解析失败：$raw"
+            return
+        }
+        val codec = o.optString("codec", "?")
+        val rate = o.optInt("sampleRate", 0)
+        val bits = o.optInt("bits", 0)
+        val abr = o.optBoolean("abr", false)
+        val sp1 = o.optLong("specific1", 0L)
+        val at = o.optLong("at", 0L)
+        val df = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.getDefault())
+        val time = if (at > 0) df.format(java.util.Date(at)) else "-"
+        val rateTxt = if (rate > 0) "${rate / 1000} kHz" else "未知"
+        val bitsTxt = if (bits > 0) "$bits bit" else "未知"
+        val abrTxt = if (abr) "自适应（ABR）" else "固定码率"
+        tvCodecStatus.text =
+            "$codec · $rateTxt · $bitsTxt\n码率模式：$abrTxt（specific1=0x${sp1.toString(16)}）\n读取于 $time"
+    }
+
+    private fun refreshSampleRateRow() {
+        val hz = SettingsStore.sampleRate(this)
+        tvSampleRate.text = when (hz) {
+            48000, 96000, 192000 -> "连上耳机后自动设为 ${hz / 1000} kHz"
+            else -> "跟随系统（不干预）"
+        }
+    }
+
+    private fun pickSampleRate() {
+        val labels = arrayOf("跟随系统（不干预）", "48 kHz", "96 kHz", "192 kHz")
+        val values = intArrayOf(0, 48000, 96000, 192000)
+        val cur = SettingsStore.sampleRate(this)
+        val checked = values.indexOf(cur).coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("默认采样率")
+            .setSingleChoiceItems(labels, checked) { d, which ->
+                SettingsStore.setSampleRate(this, values[which])
+                refreshSampleRateRow()
+                d.dismiss()
+                toast(
+                    if (values[which] == 0) "已改为跟随系统"
+                    else "已设默认 ${values[which] / 1000} kHz，连上耳机会自动下发"
+                )
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     // ---------------- 头图 ----------------

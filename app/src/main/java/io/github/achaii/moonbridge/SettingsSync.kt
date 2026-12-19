@@ -48,6 +48,9 @@ object SettingsSync {
     @Volatile
     private var cachedGain = true
 
+    /** 默认蓝牙采样率：0 = 跟随系统，其他 = 48000 / 96000 / 192000 */
+    @Volatile
+    private var cachedRate = 0
     @Volatile
     private var cachedMtime = -1L
 
@@ -65,8 +68,9 @@ object SettingsSync {
                 cachedFast = o.optBoolean("fastPopup", false)
                 cachedWind = o.optBoolean("showWind", true)
                 cachedGain = o.optBoolean("showGain", true)
+                cachedRate = o.optInt("sampleRate", 0)
                 cachedMtime = settingsFile(app).lastModified()
-                log("设置已更新：弹窗=$cachedPopup 提速=$cachedFast 抗风噪=$cachedWind 增益=$cachedGain")
+                log("设置已更新：弹窗=$cachedPopup 提速=$cachedFast 抗风噪=$cachedWind 增益=$cachedGain 采样率=$cachedRate")
                 // 顺手把「要不要常驻扫描」告诉 GMS 那边（它在另一个进程，读不到这份文件）
                 sendFastConfig(app)
             } catch (t: Throwable) {
@@ -74,6 +78,8 @@ object SettingsSync {
             }
         }
 
+        // 模块 App 点「刷新」：读一次 A2DP 编解码器状态并广播回去（只读，不改任何设置）
+        register(app, CodecProbe.ACT_CODEC_REFRESH) { CodecProbe.probe(app, "manual") }
         register(app, SettingsStore.ACT_HEAD_ICON) { i ->
             val json = i.getStringExtra("json") ?: return@register
             try {
@@ -131,7 +137,13 @@ object SettingsSync {
         return cachedGain
     }
 
-    /** 文件变了才重读一次（四个开关一起刷新，避免各读各的） */
+    /** 默认蓝牙采样率：0 = 跟随系统（不下发） */
+    fun defaultSampleRate(): Int {
+        reloadIfChanged()
+        return cachedRate
+    }
+
+    /** 文件变了才重读一次（几个开关一起刷新，避免各读各的） */
     private fun reloadIfChanged() {
         val c = ctx ?: return
         val f = settingsFile(c)
@@ -143,6 +155,7 @@ object SettingsSync {
         cachedFast = o.optBoolean("fastPopup", false)
         cachedWind = o.optBoolean("showWind", true)
         cachedGain = o.optBoolean("showGain", true)
+        cachedRate = o.optInt("sampleRate", 0)
     }
 
     /**

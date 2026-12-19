@@ -1,0 +1,228 @@
+package io.github.achaii.moonbridge
+
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothProfile
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import de.robv.android.xposed.XposedBridge
+import de.robv.android.xposed.XposedHelpers
+
+/**
+ * 读 A2DP 编解码器状态（宿主有 BLUETOOTH_PRIVILEGED，注入进程里直接能调隐藏 API），
+ * 解析成一行小 JSON 广播给模块 App 的状态卡显示。
+ *
+ * 另外按用户在模块 App 里设的「默认采样率」下发 setCodecConfigPreference：
+ * 只有当前采样率和目标不一致时才发，同一次连接 30 秒内不重复发（避免打断音频）。
+ *
+ * 触发时机是「有事件的」：面板绑定 / 用户手动点刷新（模块 App 广播 REFRESH_CODEC），
+ * 不做定时轮询 —— A2DP 代理连接本身有开销，没必要每隔几秒建一次连接。
+ */
+object CodecProbe {
+    private const val TAG = "[MoonBridge]"
+    /** 注入端 → 模块 App：状态 JSON */
+    const val ACT_CODEC_STATUS = "io.github.achaii.moonbridge.CODEC_STATUS"
+    /** 模块 App → 注入端：请读一次 */
+    const val ACT_CODEC_REFRESH = "io.github.achaii.moonbridge.REFRESH_CODEC"
+
+    private val main = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var retries = 0
+
+    @Volatile
+    private var lastApplyKey = ""
+    @Volatile
+    private var lastApplyAt = 0L
+
+    private fun log(s: String) = XposedBridge.log("$TAG $s")
+
+    fun probe(ctx: Context, tag: String) {
+        retries = 0
+        doProbe(ctx.applicationContext ?: ctx, tag)
+    }
+
+    private fun doProbe(ctx: Context, tag: String) {
+        try {
+            val adapter = BluetoothAdapter.getDefaultAdapter()
+            if (adapter == null) {
+                log("$tag: 没有 BluetoothAdapter")
+                return
+            }
+            val ok = adapter.getProfileProxy(ctx, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                    try {
+                        val devices = proxy.connectedDevices
+                        log("$tag: A2DP 代理已连接，connectedDevices=${devices?.size ?: -1}")
+                        if (devices.isNullOrEmpty()) {
+                            if (retries < 10) {
+                                retries++
+                                main.postDelayed({ doProbe(ctx, tag) }, 2000)
+                            }
+                            return
+                        }
+                        val d = devices[0]
+                        val st = try {
+                            XposedHelpers.callMethod(proxy, "getCodecStatus", d)
+                        } catch (t: Throwable) {
+                            log(
+                                "$tag: getCodecStatus 失败 ${t.javaClass.simpleName}: ${t.message} " +
+                                    "(cause=${t.cause?.javaClass?.simpleName}: ${t.cause?.message})"
+                            )
+                            null
+                        }
+                        if (st != null) {
+                            log("$tag: 设备 ${d.name} 当前=${d.address} codecStatus=$st")
+                            val cfg = configOf(st)
+                            if (cfg != null) {
+                                publish(ctx, buildJson(st, cfg))
+                                applyDefaultSampleRate(proxy, d, cfg)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        log("$tag: 回调异常 ${t.javaClass.simpleName}: ${t.message}")
+                    } finally {
+                        try {
+                            adapter.closeProfileProxy(BluetoothProfile.A2DP, proxy)
+                        } catch (t: Throwable) {
+                        }
+                    }
+                }
+
+                override fun onServiceDisconnected(profile: Int) {
+                    log("$tag: A2DP 代理断开")
+                }
+            }, BluetoothProfile.A2DP)
+            log("$tag: getProfileProxy=$ok")
+        } catch (t: Throwable) {
+            log("$tag: probe 异常 ${t.javaClass.simpleName}: ${t.message}")
+        }
+    }
+
+    // ------------------------------------------------------------------ 解析
+
+    private fun configOf(status: Any): Any? {
+        return try {
+            XposedHelpers.callMethod(status, "getCodecConfig")
+        } catch (t: Throwable) {
+            try {
+                XposedHelpers.getObjectField(status, "mCodecConfig")
+            } catch (t2: Throwable) {
+                null
+            }
+        }
+    }
+
+    private fun intField(o: Any, name: String): Int =
+        runCatching { XposedHelpers.getIntField(o, name) }.getOrDefault(-1)
+
+    private fun longField(o: Any, name: String): Long =
+        runCatching { XposedHelpers.getLongField(o, name) }.getOrDefault(0L)
+
+    private val CODEC_NAMES = mapOf(
+        0 to "SBC", 1 to "AAC", 2 to "aptX", 3 to "aptX HD", 4 to "LDAC",
+        16 to "aptX Adaptive", 18 to "LHDC V3", 19 to "LHDC V5"
+    )
+
+    private fun codecName(type: Int): String = CODEC_NAMES[type] ?: "type=$type"
+
+    /** A2DP 采样率是位掩码，当前配置一般只置一位；按从高到低取 */
+    private fun sampleRateOf(mask: Int): Int = when {
+        mask and 0x20 != 0 -> 192000
+        mask and 0x10 != 0 -> 176400
+        mask and 0x08 != 0 -> 96000
+        mask and 0x04 != 0 -> 88200
+        mask and 0x02 != 0 -> 48000
+        mask and 0x01 != 0 -> 44100
+        else -> 0
+    }
+
+    private fun bitsOf(mask: Int): Int = when {
+        mask and 0x04 != 0 -> 32
+        mask and 0x02 != 0 -> 24
+        mask and 0x01 != 0 -> 16
+        else -> 0
+    }
+
+    private fun buildJson(status: Any, cfg: Any): String {
+        val type = intField(cfg, "mCodecType")
+        val rate = sampleRateOf(intField(cfg, "mSampleRate"))
+        val bits = bitsOf(intField(cfg, "mBitsPerSample"))
+        val sp1 = longField(cfg, "mCodecSpecific1")
+        // bit15 = 自适应码率（ABR）标志：置 1 表示当前是自适应，清 0 是固定码率
+        val abr = (sp1 and 0x8000L) != 0L
+        val name = codecName(type)
+        return "{\"codec\":\"$name\",\"sampleRate\":$rate,\"bits\":$bits," +
+            "\"abr\":$abr,\"specific1\":$sp1,\"at\":${System.currentTimeMillis()}}"
+    }
+
+    private fun publish(ctx: Context, json: String) {
+        try {
+            val i = Intent(ACT_CODEC_STATUS).apply {
+                putExtra("json", json)
+                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+            }
+            ctx.sendBroadcast(i)
+            log("状态已广播：$json")
+        } catch (t: Throwable) {
+            log("状态广播失败: ${t.javaClass.simpleName}: ${t.message}")
+        }
+    }
+
+    // ------------------------------------------------------------------ 默认采样率
+
+    /**
+     * 用户设了「默认采样率」且当前不是那个值 → 拼一个只改采样率的 BluetoothCodecConfig 下发。
+     * 其余字段（位深、声道、codecSpecific）原样抄当前配置，避免改到别的东西。
+     */
+    private fun applyDefaultSampleRate(proxy: BluetoothProfile, device: android.bluetooth.BluetoothDevice, cfg: Any) {
+        val want = SettingsSync.defaultSampleRate()
+        if (want <= 0) return
+        val cur = sampleRateOf(intField(cfg, "mSampleRate"))
+        if (cur == want) return
+        val key = "${device.address}:$want"
+        val now = System.currentTimeMillis()
+        if (key == lastApplyKey && now - lastApplyAt < 30_000L) return
+        lastApplyKey = key
+        lastApplyAt = now
+        try {
+            val newCfg = buildConfigLike(cfg, want) ?: run {
+                log("默认采样率：拼不出 BluetoothCodecConfig，跳过（$want）")
+                return
+            }
+            XposedHelpers.callMethod(proxy, "setCodecConfigPreference", device, newCfg)
+            log("默认采样率：当前 $cur → 下发 $want（${device.address}）")
+        } catch (t: Throwable) {
+            log(
+                "默认采样率：下发失败 ${t.javaClass.simpleName}: ${t.message} " +
+                    "(cause=${t.cause?.javaClass?.simpleName}: ${t.cause?.message})"
+            )
+        }
+    }
+
+    private fun buildConfigLike(cfg: Any, sampleRate: Int): Any? {
+        val cls = cfg.javaClass
+        val ctor = cls.declaredConstructors.firstOrNull { c ->
+            val p = c.parameterTypes
+            p.size == 9 &&
+                p[0] == Int::class.javaPrimitiveType && p[1] == Int::class.javaPrimitiveType &&
+                p[2] == Int::class.javaPrimitiveType && p[3] == Int::class.javaPrimitiveType &&
+                p[4] == Int::class.javaPrimitiveType && p[5] == Long::class.javaPrimitiveType &&
+                p[6] == Long::class.javaPrimitiveType && p[7] == Long::class.javaPrimitiveType &&
+                p[8] == Long::class.javaPrimitiveType
+        } ?: return null
+        ctor.isAccessible = true
+        return ctor.newInstance(
+            intField(cfg, "mCodecType"),
+            intField(cfg, "mCodecPriority"),
+            sampleRate,
+            intField(cfg, "mBitsPerSample"),
+            intField(cfg, "mChannelMode"),
+            longField(cfg, "mCodecSpecific1"),
+            longField(cfg, "mCodecSpecific2"),
+            longField(cfg, "mCodecSpecific3"),
+            longField(cfg, "mCodecSpecific4")
+        )
+    }
+}

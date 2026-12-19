@@ -379,6 +379,13 @@ object PanelInjector {
         } catch (t: Throwable) {
             log("✗ 挂 onNewIntent 失败: ${t.javaClass.simpleName}: ${t.message}")
         }
+        // ColorOS 17 回到页面时应重新确认头图（会被宿主重新加载覆盖掉）
+        try {
+            XposedHelpers.findAndHookMethod(cls, "onResume", cb)
+            log("✓ 已挂 ${cls.simpleName}#onResume（读设备身份 + 头图）")
+        } catch (t: Throwable) {
+            log("✗ 挂 onResume 失败: ${t.javaClass.simpleName}: ${t.message}")
+        }
         // 页面销毁 = 用户关掉了这张卡片 → 停轮询、断 GAIA，别在后台继续占连接
         try {
             XposedHelpers.findAndHookMethod(
@@ -416,6 +423,108 @@ object PanelInjector {
         }
         // 切到另一台设备时，已注入的卡片要按新档案重建（区间可能变、空间音频整行可能该消失）
         if (titleChanged) main.post { dropInjectedCards() }
+        // ColorOS 17：顶部耳机头图在 BlueToothCardView 的 bt_heaset_imageView 里（不在列表里了）。
+        // 页面刚起来时视图还没 inflate 完，延时几次找它。
+        for (d in longArrayOf(120L, 500L, 1200L, 2500L)) {
+            main.postDelayed({
+                try {
+                    if (allowed()) applyHeroIcon(act)
+                } catch (t: Throwable) {
+                }
+            }, d)
+        }
+    }
+
+    /** 新 UI 的头图入口：按 id 名在**本进程所有窗口**里找 bt_heaset_imageView */
+    private fun applyHeroIcon(act: Any) {
+        // 注意：ColorOS 17 的详情页是一个 BottomSheet 对话框窗口，Activity 自己的 decorView 里是空的
+        // （日志「Activity 自己的窗口」ContentFrameLayout children=0，真正的树在「本进程所有窗口」）。
+        // 所以要遍历 WindowManagerGlobal.mViews 找所有 root，不能只看 act.window.decorView。
+        val roots = ArrayList<View>()
+        try {
+            val wmg = Class.forName("android.view.WindowManagerGlobal")
+            val inst = wmg.getMethod("getInstance").invoke(null)
+            val f = wmg.getDeclaredField("mViews")
+            f.isAccessible = true
+            (f.get(inst) as? List<*>)?.forEach { r -> if (r is View) roots.add(r) }
+        } catch (t: Throwable) {
+        }
+        try {
+            (XposedHelpers.callMethod(act, "getWindow")?.let {
+                XposedHelpers.callMethod(it, "getDecorView")
+            } as? View)?.let { if (it !in roots) roots.add(it) }
+        } catch (t: Throwable) {
+        }
+        var target: ImageView? = null
+        for (r in roots) {
+            val v = findViewByEntryName(r, "bt_heaset_imageView")
+            if (v is ImageView) {
+                target = v
+                break
+            }
+        }
+        if (target == null) {
+            if (heroMissLogged != roots.size) {
+                heroMissLogged = roots.size
+                log("头图：没找到 bt_heaset_imageView（窗口数=${roots.size}）")
+            }
+            return
+        }
+        if (heroMissLogged != -1) {
+            heroMissLogged = -1
+            log("头图：已找到 bt_heaset_imageView（窗口数=${roots.size}）")
+        }
+        applyIconTo(target, "头图")
+    }
+
+    private var heroMissLogged = -1
+
+    private fun findViewByEntryName(v: View, name: String): View? {
+        if (v.id != View.NO_ID) {
+            try {
+                if (v.resources.getResourceEntryName(v.id) == name) return v
+            } catch (t: Throwable) {
+            }
+        }
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) {
+                findViewByEntryName(v.getChildAt(i), name)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /** 把图贴到指定的 ImageView 上（自定义 > 内置 > 宿主原图） */
+    private fun applyIconTo(iv: ImageView, tag: String) {
+        val custom = SettingsSync.customIcon(profile.key)
+        val customBmp = custom?.let {
+            runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull()
+        }
+        val desired = when {
+            customBmp != null -> "custom:${profile.key}"
+            profile.key == ICON_PROFILE -> "builtin:${profile.key}"
+            else -> "orig"
+        }
+        if (iv.getTag(MARK_ICON) == desired) return
+        if (desired == "orig") {
+            val orig = iconOriginals[iv]
+            if (orig != null) {
+                try {
+                    iv.setImageDrawable(orig)
+                    log("$tag 已恢复宿主原图（${profile.key}）")
+                } catch (t: Throwable) {
+                }
+            }
+            iv.setTag(MARK_ICON, desired)
+            return
+        }
+        val bmp = customBmp ?: iconBitmap()
+        if (bmp == null) {
+            log("$tag 图标数据不可用，跳过替换")
+            return
+        }
+        iv.setTag(MARK_ICON, desired)
+        installIcon(iv, bmp)
     }
 
     /** 把已经塞进列表的卡片全部摘掉，下次绑定时按当前档案重建 */
@@ -573,13 +682,9 @@ object PanelInjector {
                     } catch (t: Throwable) {
                     }
                 }
-                // 顶部耳机产品图：绑定时顺手换掉（失败只打日志，不影响宿主）
-                if (pos == ICON_POS && pos != slot()) {
-                    if (!allowed()) return
-                    val h0 = param.args[0] ?: return
-                    itemViewOf(h0)?.let { applyIcon(it) }
-                    return
-                }
+                // 顶部耳机产品图在 ColorOS 17 里不再位于 RecyclerView 的第 0 格，
+                // 而是 BlueToothCardView 里的 bt_heaset_imageView；pos0 那格现在只是 Preference 图标。
+                if (pos == ICON_POS && pos != slot()) return
                 if (pos != slot()) return
                 val holder = param.args[0] ?: return
                 val iv = itemViewOf(holder) as? ViewGroup ?: return
