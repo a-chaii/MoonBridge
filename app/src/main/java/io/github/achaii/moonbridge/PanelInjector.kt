@@ -578,12 +578,42 @@ object PanelInjector {
     private fun allowed(): Boolean {
         val t = deviceTitle
         if (MoondropProfile.isMoondrop(t)) return true
+        // 0.9.17：名字门禁太死 —— 用户把耳机改名（如 "Nicole Reeyn"）后会被整段跳过。
+        // 名字不像水月雨时，再看一眼已配对设备里有没有水月雨型号；有就先放行让卡片出来。
+        if (hasMoondropBonded()) {
+            if (skipLoggedFor != t) {
+                skipLoggedFor = t
+                log("名字不像水月雨（${t ?: "未知"}），但已配对设备里有水月雨型号 → 放行注入")
+            }
+            return true
+        }
         if (skipLoggedFor != t) {
             skipLoggedFor = t
-            log("跳过注入：不是水月雨设备（${t ?: "名字未知"}）")
+            log(
+                "跳过注入：不是水月雨设备（${t ?: "名字未知"}）；" +
+                    "已配对设备：${bondedNamesForLog()}"
+            )
         }
         return false
     }
+
+    /** 系统已配对设备里有没有水月雨（名字含 MOONDROP / 命中已知档案） */
+    private fun hasMoondropBonded(): Boolean {
+        val names = bondedNames() ?: return false
+        return names.any { MoondropProfile.isMoondrop(it) || MoondropProfile.of(it) != null }
+    }
+
+    private fun bondedNames(): List<String>? = try {
+        val ad = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
+        ad?.bondedDevices?.mapNotNull { d ->
+            runCatching { d.name }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+    } catch (t: Throwable) {
+        null
+    }
+
+    private fun bondedNamesForLog(): String = bondedNames()?.joinToString("、")
+        ?.ifEmpty { "(无名字)" } ?: "(读不到)"
 
     /**
      * 反复（最多 ~3 秒）尝试从 RecyclerView 上把 adapter 摸出来。

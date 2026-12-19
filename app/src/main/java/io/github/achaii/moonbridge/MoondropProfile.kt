@@ -76,6 +76,13 @@ object MoondropProfile {
             hasGain = true, hasLed = true, gainMap = intArrayOf(2, 1, 0),
             gainFeature = 30, ledFeature = 38
         ),
+        // 羽翼 / 羽翼2（EDGE / EDGE2，无线降噪头戴）—— 上游 3.5.0 也只标「理论上支持，待实机验证」。
+        // 没有实测映射 → 走名义值 [1,2,3,4]，增益/指示灯/空间音频一律不宣称支持（等设备自报位图）。
+        // 放这两条主要是让「名字/型号对得上」的机器能注入卡片，而不是被白名单判成非水月雨。
+        Profile("EDGE2", intArrayOf(1, 2, 3, 4)),
+        Profile("EDGE", intArrayOf(1, 2, 3, 4)),
+        Profile("羽翼2", intArrayOf(1, 2, 3, 4)),
+        Profile("羽翼", intArrayOf(1, 2, 3, 4)),
         // 其余已知型号：ANC 未实测 → 名义映射；增益恒等，部分有 LED
         Profile(
             "NEKOCAKE", intArrayOf(1, 2, 3, 4),
