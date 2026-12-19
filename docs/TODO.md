@@ -2,7 +2,7 @@
 
 > 2026-12-19 起使用。完成一项勾一项，暂不推送 GitHub，等全部做完再一次性推。
 
-- [ ] **1. ColorOS 17 头图注入修复**（进行中）
+- [x] **1. ColorOS 17 头图注入修复**（0.9.9 完成，用户确认头图覆盖成功）
   - 头图在 `BlueToothCardView → bt_heaset_imageView`，详情页是 BottomSheet 对话框窗口
   - 改：遍历 `WindowManagerGlobal.mViews` 找 id 名 `bt_heaset_imageView` 的 ImageView
   - 待用户开一次详情页，日志确认 `头图：已找到 bt_heaset_imageView`
@@ -14,11 +14,14 @@
     → `oplus_lhdcv5_encoder.cc:1205 reset ABR!` → `oplus default bitrate 256kbps` → 实测 ~248kbps
   - **结论：覆盖点不在 Java 层，在 native 蓝牙栈（`oplus_btif_av.cc` / `oplus_lhdc_encoder_dynamic_abr_logic.cc`），
     Java Xposed hook 改不了，需要评估其它方案（如能否用隐藏 API 下发固定码率码、或该功能不可做）**
-- [ ] **3. 蓝牙码率锁定 / 默认采样率 / 状态页实时显示**
-  - 手动设置并锁定码率（对抗 ColorOS 17 锁死自适应码率）
-  - 设置默认采样率（LHDC V5 支持 48000|96000|192000，默认 48k）
-  - 模块状态页显示当前蓝牙采样率、比特率模式
-  - 可能需要 LSPosed 作用域加 `com.android.bluetooth`
+- [ ] **3. 蓝牙码率锁定 / 默认采样率 / 状态页实时显示**（0.9.11 已写，待真机验证）
+  - ✅ 宿主有 `BLUETOOTH_PRIVILEGED`，无需加 `com.android.bluetooth` 作用域：`BluetoothA2dp.getCodecStatus` 实测能读到
+    当前 `LHDC V5 · 192000 · 24bit · specific1=0x8009(bit15=ABR)`
+  - ✅ 状态显示：`CodecProbe` 解析 → 广播 `CODEC_STATUS` → 模块 App「蓝牙编码」卡（事件驱动 + 手动刷新，不定时轮询）
+  - ✅ 默认采样率：`setCodecConfigPreference` 下发（48/96/192k），连接时一次、30s 内不重复
+  - ✅ 顺手修：`AutoPopup` 详情页类名新名 `PluginPanelHostActivity` 优先、旧名兜底
+  - [ ] 真机验证状态卡 / 采样率下发
+  - [ ] 码率锁定：仍受 native 限制，待试「清 bit15 拼固定码率 config」这一把
 - [ ] **4. 同步上游 MoonEar 3.4.2–3.5.0（不含液态玻璃/毛玻璃 UI）**
   - GAIA codec 开关（feature 0x10，读 1/2/5、写 3/4/6：LC3/LDAC/LHDC）
   - `connectedDeviceName` 回退链（已连接名 → 扫描缓存名 → 已配对名）
