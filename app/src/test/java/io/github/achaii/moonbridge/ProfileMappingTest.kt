@@ -172,8 +172,13 @@ class ProfileMappingTest {
         // GA2 / 太空漫游 2：0=高 1=中 2=低（反向）
         assertArrayEquals(intArrayOf(2, 1, 0), MoondropProfile.of("GOLDEN AGES 2")!!.gainMap)
         assertArrayEquals(intArrayOf(2, 1, 0), MoondropProfile.of("SPACE TRAVEL 2")!!.gainMap)
-        // 布丁等：恒等
-        assertArrayEquals(intArrayOf(0, 1, 2), MoondropProfile.of("PUDDING")!!.gainMap)
+        // 布丁：上游 3.4.2 起方向也是反向（低/中/高 → 2/1/0），且走自己的 feature 0x1E / 0x26
+        val pudding = MoondropProfile.of("PUDDING")!!
+        assertArrayEquals(intArrayOf(2, 1, 0), pudding.gainMap)
+        assertEquals(30, pudding.gainFeature)
+        assertEquals(38, pudding.ledFeature)
+        assertEquals(15, MoondropProfile.of("GOLDEN AGES 2")!!.gainFeature)
+        assertEquals(19, MoondropProfile.of("GOLDEN AGES 2")!!.ledFeature)
     }
 
     @Test

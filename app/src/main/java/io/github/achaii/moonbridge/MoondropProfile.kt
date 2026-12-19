@@ -35,7 +35,10 @@ object MoondropProfile {
         val hasGain: Boolean = false,
         val hasLed: Boolean = false,
         /** 增益档 → 设备码（0 低 / 1 中 / 2 高），默认反向 [2,1,0] */
-        val gainMap: IntArray = intArrayOf(2, 1, 0)
+        val gainMap: IntArray = intArrayOf(2, 1, 0),
+        /** 增益/指示灯所属的 feature：默认 0x0F / 0x13，布丁是 0x1E / 0x26（上游 3.4.2 起按型号档案下发） */
+        val gainFeature: Int = 15,
+        val ledFeature: Int = 19
     )
 
     private val PROFILES = listOf(
@@ -69,7 +72,9 @@ object MoondropProfile {
             ancHint = 0x20,
             ancV2Set = intArrayOf(0, 4, 2, 3, 1, -1),
             ancV2Get = intArrayOf(0, 4, 2, 3, 1),
-            hasGain = true, hasLed = true, gainMap = intArrayOf(0, 1, 2)
+            // 上游 3.4.2：布丁增益方向反向（低/中/高 → 2/1/0），增益/指示灯 feature 是 0x1E / 0x26
+            hasGain = true, hasLed = true, gainMap = intArrayOf(2, 1, 0),
+            gainFeature = 30, ledFeature = 38
         ),
         // 其余已知型号：ANC 未实测 → 名义映射；增益恒等，部分有 LED
         Profile(

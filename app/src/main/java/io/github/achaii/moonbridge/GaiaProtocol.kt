@@ -49,6 +49,9 @@ object GaiaProtocol {
      */
     const val F_DAC_GAIN = 15
     const val F_LED = 19
+    /** 布丁（PUDDING）的增益/指示灯走另一组 feature（上游 3.4.2 起：0x1E / 0x26） */
+    const val F_DAC_GAIN_ALT = 30
+    const val F_LED_ALT = 38
     const val DAC_GET_GAIN = 1
     const val DAC_SET_GAIN = 2
     const val LED_GET_STATE = 1

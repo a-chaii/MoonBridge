@@ -729,6 +729,19 @@ object PanelInjector {
             )
         }
         card.visibility = View.VISIBLE
+        // ColorOS 17：这一格现在是宿主「音频设备设置」条目，itemView 上挂着跳蓝牙设置页的 OnClickListener。
+        // 我们藏了它的子 View 换成自己的卡片，但整行点击还会误触发 → 砍掉宿主行监听，让卡片自己吃掉空白处点击
+        // （卡片里的按钮有各自的监听器，不受影响）。
+        try {
+            g.setOnClickListener(null)
+            g.setOnLongClickListener(null)
+            if (g.isClickable) g.isClickable = false
+            card.isClickable = true
+            card.setOnClickListener { }
+            card.setOnLongClickListener { true }
+        } catch (t: Throwable) {
+            log("清行监听失败: ${t.javaClass.simpleName}")
+        }
         for (i in 0 until g.childCount) {
             val ch = g.getChildAt(i)
             if (ch === card) continue
@@ -1746,7 +1759,7 @@ object PanelInjector {
             } catch (t: InterruptedException) {
                 return
             }
-            log("增益查询 sent=${client.fetchGain()}")
+            log("增益查询 sent=${client.fetchGain(profile.gainFeature)}")
         }
         if (supportsLed()) {
             try {
@@ -1754,7 +1767,7 @@ object PanelInjector {
             } catch (t: InterruptedException) {
                 return
             }
-            log("指示灯查询 sent=${client.fetchLed()}")
+            log("指示灯查询 sent=${client.fetchLed(profile.ledFeature)}")
         }
         startBattPolling()
     }
@@ -1825,9 +1838,9 @@ object PanelInjector {
                 }
                 handshake()
                 log("增益 → ${MoondropProfile.gainName(level)}（dev=$dev）")
-                client.setGain(dev)
+                client.setGain(dev, profile.gainFeature)
                 Thread.sleep(250)
-                client.fetchGain()
+                client.fetchGain(profile.gainFeature)
             } catch (t: Throwable) {
                 log("设置增益失败: ${t.javaClass.simpleName}: ${t.message}")
             }
@@ -1858,9 +1871,9 @@ object PanelInjector {
                 }
                 handshake()
                 log("指示灯 → ${if (on) "开" else "关"}")
-                client.setLed(on)
+                client.setLed(on, profile.ledFeature)
                 Thread.sleep(250)
-                client.fetchLed()
+                client.fetchLed(profile.ledFeature)
             } catch (t: Throwable) {
                 log("设置指示灯失败: ${t.javaClass.simpleName}: ${t.message}")
             }
