@@ -120,6 +120,32 @@ object CodecProbe {
     private fun longField(o: Any, name: String): Long =
         runCatching { XposedHelpers.getLongField(o, name) }.getOrDefault(0L)
 
+    /**
+     * 优先走公开 getter（getCodecType 等），拿不到再退回读字段。
+     * 实测 ColorOS 17 上 `mCodecType` 字段读出来是 -1，但 sampleRate/bits/specific1 都正常 —— 直接用 getter 稳一点。
+     */
+    private fun intOf(o: Any, getter: String, field: String): Int {
+        val v = runCatching { XposedHelpers.callMethod(o, getter) }
+        if (v.isSuccess) {
+            val n = v.getOrNull()
+            if (n is Number) return n.toInt()
+        } else {
+            log("getter $getter 失败: ${v.exceptionOrNull()?.javaClass?.simpleName}: ${v.exceptionOrNull()?.message}")
+        }
+        return intField(o, field)
+    }
+
+    private fun longOf(o: Any, getter: String, field: String): Long {
+        val v = runCatching { XposedHelpers.callMethod(o, getter) }
+        if (v.isSuccess) {
+            val n = v.getOrNull()
+            if (n is Number) return n.toLong()
+        } else {
+            log("getter $getter 失败: ${v.exceptionOrNull()?.javaClass?.simpleName}: ${v.exceptionOrNull()?.message}")
+        }
+        return longField(o, field)
+    }
+
     private val CODEC_NAMES = mapOf(
         0 to "SBC", 1 to "AAC", 2 to "aptX", 3 to "aptX HD", 4 to "LDAC",
         16 to "aptX Adaptive", 18 to "LHDC V3", 19 to "LHDC V5"
@@ -146,10 +172,10 @@ object CodecProbe {
     }
 
     private fun buildJson(status: Any, cfg: Any): String {
-        val type = intField(cfg, "mCodecType")
-        val rate = sampleRateOf(intField(cfg, "mSampleRate"))
-        val bits = bitsOf(intField(cfg, "mBitsPerSample"))
-        val sp1 = longField(cfg, "mCodecSpecific1")
+        val type = intOf(cfg, "getCodecType", "mCodecType")
+        val rate = sampleRateOf(intOf(cfg, "getSampleRate", "mSampleRate"))
+        val bits = bitsOf(intOf(cfg, "getBitsPerSample", "mBitsPerSample"))
+        val sp1 = longOf(cfg, "getCodecSpecific1", "mCodecSpecific1")
         // bit15 = 自适应码率（ABR）标志：置 1 表示当前是自适应，清 0 是固定码率
         val abr = (sp1 and 0x8000L) != 0L
         val name = codecName(type)
@@ -179,7 +205,7 @@ object CodecProbe {
     private fun applyDefaultSampleRate(proxy: BluetoothProfile, device: android.bluetooth.BluetoothDevice, cfg: Any) {
         val want = SettingsSync.defaultSampleRate()
         if (want <= 0) return
-        val cur = sampleRateOf(intField(cfg, "mSampleRate"))
+        val cur = sampleRateOf(intOf(cfg, "getSampleRate", "mSampleRate"))
         if (cur == want) return
         val key = "${device.address}:$want"
         val now = System.currentTimeMillis()
@@ -214,15 +240,15 @@ object CodecProbe {
         } ?: return null
         ctor.isAccessible = true
         return ctor.newInstance(
-            intField(cfg, "mCodecType"),
-            intField(cfg, "mCodecPriority"),
+            intOf(cfg, "getCodecType", "mCodecType"),
+            intOf(cfg, "getCodecPriority", "mCodecPriority"),
             sampleRate,
-            intField(cfg, "mBitsPerSample"),
-            intField(cfg, "mChannelMode"),
-            longField(cfg, "mCodecSpecific1"),
-            longField(cfg, "mCodecSpecific2"),
-            longField(cfg, "mCodecSpecific3"),
-            longField(cfg, "mCodecSpecific4")
+            intOf(cfg, "getBitsPerSample", "mBitsPerSample"),
+            intOf(cfg, "getChannelMode", "mChannelMode"),
+            longOf(cfg, "getCodecSpecific1", "mCodecSpecific1"),
+            longOf(cfg, "getCodecSpecific2", "mCodecSpecific2"),
+            longOf(cfg, "getCodecSpecific3", "mCodecSpecific3"),
+            longOf(cfg, "getCodecSpecific4", "mCodecSpecific4")
         )
     }
 }
