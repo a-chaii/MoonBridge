@@ -578,15 +578,8 @@ object PanelInjector {
     private fun allowed(): Boolean {
         val t = deviceTitle
         if (MoondropProfile.isMoondrop(t)) return true
-        // 0.9.17：名字门禁太死 —— 用户把耳机改名（如 "Nicole Reeyn"）后会被整段跳过。
-        // 名字不像水月雨时，再看一眼已配对设备里有没有水月雨型号；有就先放行让卡片出来。
-        if (hasMoondropBonded()) {
-            if (skipLoggedFor != t) {
-                skipLoggedFor = t
-                log("名字不像水月雨（${t ?: "未知"}），但已配对设备里有水月雨型号 → 放行注入")
-            }
-            return true
-        }
+        // 不放“已配对里有水月雨就放行”的兜底：那跟当前设备无关，会把卡片注到别的耳机面板上。
+        // 新名字/联名款靠 MoondropProfile 显式加档案解决；这里只把线索写进日志便于定位。
         if (skipLoggedFor != t) {
             skipLoggedFor = t
             log(
@@ -595,12 +588,6 @@ object PanelInjector {
             )
         }
         return false
-    }
-
-    /** 系统已配对设备里有没有水月雨（名字含 MOONDROP / 命中已知档案） */
-    private fun hasMoondropBonded(): Boolean {
-        val names = bondedNames() ?: return false
-        return names.any { MoondropProfile.isMoondrop(it) || MoondropProfile.of(it) != null }
     }
 
     private fun bondedNames(): List<String>? = try {
