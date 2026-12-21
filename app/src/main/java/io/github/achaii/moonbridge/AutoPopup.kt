@@ -271,6 +271,7 @@ object AutoPopup {
                     if (state == 0 && addr.equals(lastFireMac, true)) {
                         lastFireMac = null
                         lastFireMacAt = 0L
+                        clearSameMac(addr)
                     }
                     return
                 }
@@ -325,8 +326,10 @@ object AutoPopup {
         }
         // 同一副耳机 5 分钟内只弹一次：GMS 常驻扫描每 15 秒就会再报一次，
         // 不挡的话用户手动关掉卡片后它又会自己弹出来
+        // ★ 这个记录必须落盘：主进程和 :cards 各有各的静态字段，
+        //   交替触发时互相看不见，5 分钟窗口形同虚设（0.9.21 修）
         val nowMs = System.currentTimeMillis()
-        if (mac.equals(lastFireMac, true) && nowMs - lastFireMacAt < 300_000L) {
+        if (sameMacRecent(mac, nowMs)) {
             log("自动弹窗：同一副耳机 5 分钟内已弹过，跳过（$reason）")
             return
         }
@@ -357,6 +360,83 @@ object AutoPopup {
             }?.address
         } catch (t: Throwable) {
             null
+        }
+    }
+
+    /**
+     * 「同一副耳机 5 分钟内只弹一次」的**跨进程**门闩（0.9.21）。
+     *
+     * 之前用的是进程内的 `lastFireMac` / `lastFireMacAt`，可宿主有主进程和 `:cards`
+     * 两个进程，各自注册了一份 GMS 回信接收器、各记各的 —— 交替触发时互相看不见，
+     * 5 分钟窗口形同虚设（日志里 30 秒到 2 分钟就弹一次就是这个）。
+     * 现在和 dedupeWindow 一样落到 filesDir 下的小文件，用同一把文件锁保证原子。
+     */
+    private fun sameMacRecent(mac: String, now: Long): Boolean {
+        val ctx = appCtx ?: return false
+        if (mac.equals(lastFireMac, true) && now - lastFireMacAt < 300_000L) return true
+        val f = File(ctx.filesDir, "moonpanel_popup_mac.txt")
+        var raf: RandomAccessFile? = null
+        var lock: FileLock? = null
+        try {
+            raf = RandomAccessFile(f, "rw")
+            lock = raf.channel.tryLock()
+            if (lock == null) return true
+            val len = raf.length()
+            val text = if (len > 0L && len < 128L) {
+                val b = ByteArray(len.toInt())
+                raf.seek(0L)
+                raf.readFully(b)
+                String(b, Charsets.UTF_8).trim()
+            } else ""
+            val parts = text.split('|')
+            val prevMac = parts.getOrNull(0) ?: ""
+            val prevAt = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+            if (mac.equals(prevMac, true) && now - prevAt < 300_000L) {
+                lastFireMac = prevMac
+                lastFireMacAt = prevAt
+                return true
+            }
+            raf.seek(0L)
+            raf.setLength(0L)
+            raf.write("$mac|$now".toByteArray(Charsets.UTF_8))
+            lastFireMac = mac
+            lastFireMacAt = now
+            return false
+        } catch (t: Throwable) {
+            log("自动弹窗：耳机去重锁异常 ${t.javaClass.simpleName}，跳过")
+            return true
+        } finally {
+            try { lock?.release() } catch (t: Throwable) { }
+            try { raf?.close() } catch (t: Throwable) { }
+        }
+    }
+
+    /** 真的断开了：把跨进程的「已弹过」记录也清掉，下次重连还能正常弹 */
+    private fun clearSameMac(mac: String) {
+        val ctx = appCtx ?: return
+        val f = File(ctx.filesDir, "moonpanel_popup_mac.txt")
+        var raf: RandomAccessFile? = null
+        var lock: FileLock? = null
+        try {
+            if (!f.exists()) return
+            raf = RandomAccessFile(f, "rw")
+            lock = raf.channel.tryLock() ?: return
+            val len = raf.length()
+            if (len in 1L..127L) {
+                val b = ByteArray(len.toInt())
+                raf.seek(0L)
+                raf.readFully(b)
+                val prevMac = String(b, Charsets.UTF_8).trim().split('|').firstOrNull() ?: ""
+                if (mac.equals(prevMac, true)) {
+                    raf.seek(0L)
+                    raf.setLength(0L)
+                }
+            }
+        } catch (t: Throwable) {
+            // 只是清记录，失败也不影响弹窗
+        } finally {
+            try { lock?.release() } catch (t: Throwable) { }
+            try { raf?.close() } catch (t: Throwable) { }
         }
     }
 

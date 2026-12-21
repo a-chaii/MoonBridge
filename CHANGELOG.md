@@ -3,6 +3,10 @@
 > 每个版本的安装包见 [Releases](https://github.com/a-chaii/MoonBridge/releases)。
 > 0.9.4 之前的改动没有单独记录过 Release。
 
+## 0.9.21 — versionCode 41
+
+- **修复「自动弹窗反复弹出」**：同一副耳机 5 分钟去重从进程内变量改为 filesDir 共享文件（文件锁原子读写）。宿主有主进程和 `:cards` 两个进程各注册一份 GMS 回信，原来各记各的，5 分钟窗口形同虚设；断开（state=0）时同步清掉共享记录
+
 ## 0.9.20 — versionCode 40
 
 - **状态卡新增「限流」一行**：读取 `persist.bluetooth.a2dp.limit_bitrate`，显示「开 / 关 / 未设置」。0.9.14 之后 known 的 bit15(ABR) 表示的是 ABR 是否开启，而这个属性是**码率上限**的开关；置 false 只松开上限，ABR 仍开着，所以「码率变了但还写着自适应」不再看起来矛盾
