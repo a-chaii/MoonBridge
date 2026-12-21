@@ -1,0 +1,6 @@
+id=moonbridge_bitrate
+name=MoonBridge 蓝牙码率助手
+version=v1.0.0
+versionCode=1
+author=a-chaii
+description=通过系统属性切换 ColorOS 的 LHDC 码率限流开关（persist.bluetooth.a2dp.limit_bitrate）。保守实现：只改这一个属性，不改系统文件、不注入进程；WebUI 手动切换，重启后自动恢复上次选择。

@@ -3,6 +3,12 @@
 > 每个版本的安装包见 [Releases](https://github.com/a-chaii/MoonBridge/releases)。
 > 0.9.4 之前的改动没有单独记录过 Release。
 
+## 0.9.20 — versionCode 40
+
+- **状态卡新增「限流」一行**：读取 `persist.bluetooth.a2dp.limit_bitrate`，显示「开 / 关 / 未设置」。0.9.14 之后 known 的 bit15(ABR) 表示的是 ABR 是否开启，而这个属性是**码率上限**的开关；置 false 只松开上限，ABR 仍开着，所以「码率变了但还写着自适应」不再看起来矛盾
+- 附：`ksu/moonbridge-bitrate` KernelSU 模块（WebUI 切换上述属性）
+- `setup_android_env.sh`：下载超时从 120s 放宽到 1800s 并支持断点续传（proot 环境下 146MB 的 cmdline-tools 2 分钟下不完）
+
 ## 0.9.19 — versionCode 39
 
 - **撤回 0.9.17 的“已配对水月雨兜底”**：它只看配对表、跟当前设备无关，可能把卡片注入到别的耳机面板；门禁回到只看当前设备名（`MOONDROP` / 已知型号档案）

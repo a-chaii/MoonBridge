@@ -194,8 +194,28 @@ class MainActivity : Activity() {
         val rateTxt = if (rate > 0) "${rate / 1000} kHz" else "未知"
         val bitsTxt = if (bits > 0) "$bits bit" else "未知"
         val abrTxt = if (abr) "自适应（ABR）" else "固定码率"
+        val limitTxt = limitBitrateText()
         tvCodecStatus.text =
-            "$codec · $rateTxt · $bitsTxt\n码率模式：$abrTxt（specific1=0x${sp1.toString(16)}）\n读取于 $time"
+            "$codec · $rateTxt · $bitsTxt\n码率模式：$abrTxt（specific1=0x${sp1.toString(16)}）\n限流：$limitTxt\n读取于 $time"
+    }
+
+    /**
+     * ColorOS 的限流开关 `persist.bluetooth.a2dp.limit_bitrate`。
+     * 它是**码率上限**的开关，不是 ABR 开关：置 false 只松开上限，ABR 照样开着，
+     * 所以状态卡会同时显示这两行，免得「码率明明变高了却还写着自适应」显得自相矛盾。
+     */
+    private fun limitBitrateText(): String {
+        val v = runCatching {
+            val c = Class.forName("android.os.SystemProperties")
+            val m = c.getMethod("get", String::class.java)
+            (m.invoke(null, "persist.bluetooth.a2dp.limit_bitrate") as? String)?.trim().orEmpty()
+        }.getOrDefault("")
+        return when (v.lowercase()) {
+            "false" -> "关（persist…limit_bitrate=false，码率上限已松开）"
+            "true" -> "开（persist…limit_bitrate=true，系统默认）"
+            "" -> "未设置（系统默认，限流开）"
+            else -> "未知（$v）"
+        }
     }
 
     private fun refreshSampleRateRow() {

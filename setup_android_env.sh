@@ -161,7 +161,7 @@ download_file() {
   
   while [[ $retry_count -lt $max_retries ]]; do
     if command_exists curl; then
-      if curl -L --connect-timeout 30 --max-time 120 --retry 2 --retry-delay 3 "$url" -o "$dest"; then
+      if curl -L --connect-timeout 30 --max-time 1800 --retry 3 --retry-delay 3 -C - "$url" -o "$dest"; then
         return 0
       fi
     elif command_exists wget; then
