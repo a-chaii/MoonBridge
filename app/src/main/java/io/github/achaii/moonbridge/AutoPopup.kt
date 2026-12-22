@@ -191,6 +191,13 @@ object AutoPopup {
                         PanelInjector.prewarm(c, 0L)
                         return
                     }
+                    // ★ 已连接就不要再弹（0.9.22）：GMS 常驻扫描在耳机连着时照样每 15 秒报一次，
+                    //   5 分钟去重一过又弹一次（日志里每 5 分钟蹦一次就是它）。
+                    //   扫描发现只该管「开盖还没连上」的那一刻。
+                    if (isAudioConnected(c, classic, name)) {
+                        log("扫描发现：耳机已经连着，不弹窗（$classic）")
+                        return
+                    }
                     if (!classic.isNullOrEmpty()) {
                         fire(classic, titleOf(name), "扫描发现", 0L)
                     } else {
@@ -340,6 +347,34 @@ object AutoPopup {
                 log("自动弹窗：启动失败 ${t.javaClass.simpleName}: ${t.message}")
             }
         }, delayMs)
+    }
+
+    /**
+     * 当前是不是已经有水月雨音频设备连着（A2DP / HFP 任一）。
+     * 扫描发现路径专用：连着就不弹，只给「开盖还没连上」那一刻用。
+     * 按名字判断（已配对列表里有好几条同名 Golden Ages 2，地址对不上）。
+     */
+    private fun isAudioConnected(c: Context, classic: String?, name: String?): Boolean {
+        return try {
+            val bm = c.getSystemService(Context.BLUETOOTH_SERVICE)
+                as? android.bluetooth.BluetoothManager ?: return false
+            val profiles = intArrayOf(
+                android.bluetooth.BluetoothProfile.A2DP,
+                android.bluetooth.BluetoothProfile.HEADSET
+            )
+            for (p in profiles) {
+                val devs = bm.getConnectedDevices(p) ?: continue
+                for (d in devs) {
+                    val n = try { d.name } catch (t: Throwable) { null }
+                    if (!n.isNullOrEmpty() && MoondropProfile.isMoondrop(n)) return true
+                    if (!classic.isNullOrEmpty() && d.address.equals(classic, true)) return true
+                }
+            }
+            false
+        } catch (t: Throwable) {
+            log("扫描发现：查已连接设备失败 ${t.javaClass.simpleName}: ${t.message}")
+            false
+        }
     }
 
     /**
