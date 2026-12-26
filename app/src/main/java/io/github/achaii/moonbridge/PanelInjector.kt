@@ -1796,12 +1796,16 @@ object PanelInjector {
         }
         handshakeDone = false
         val t0 = SystemClock.elapsedRealtime()
-        // 上游 3.4.2：经典设备（如布丁 Pudding）直接走 RFCOMM/SPP，
-        // 别再空等 GATT 连接超时（约 50 秒）之后才回退
-        val isClassic = runCatching { dev.type == android.bluetooth.BluetoothDevice.DEVICE_TYPE_CLASSIC }
-            .getOrDefault(false)
-        if (isClassic) {
-            log("建链：经典设备 ${dev.name ?: "?"}（${dev.address}）直接走 RFCOMM/SPP")
+        // 0.9.24：删除「dev.type == CLASSIC → 直走 RFCOMM」的旁路。
+        //   水月雨双模耳机（GOLDEN AGES 2 等）的 BR/EDR 已配对条目就是 type=CLASSIC，
+        //   但 GAIA 数据通道在 LE 地址（…0D:22）的 BLE GATT 上；RFCOMM/SPP 那条只会回
+        //   固定空应答 00 1D 01 00 03 01（docs/protocol/NOTES.md §10），电量/ANC 全读不到、
+        //   下发了也没反应。只对「已知走 SPP」的型号（布丁 Pudding）保留直走，其余一律先 GATT。
+        val directRfcomm = runCatching {
+            dev.type == android.bluetooth.BluetoothDevice.DEVICE_TYPE_CLASSIC && profile.key == "PUDDING"
+        }.getOrDefault(false)
+        if (directRfcomm) {
+            log("建链：SPP 型号 ${dev.name ?: "?"}（${dev.address}，档案=${profile.key}）直接走 RFCOMM/SPP")
             return try {
                 client.connect(dev)
                 log("RFCOMM 已连上 ${client.deviceAddress}")

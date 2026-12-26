@@ -3,6 +3,11 @@
 > 每个版本的安装包见 [Releases](https://github.com/a-chaii/MoonBridge/releases)。
 > 0.9.4 之前的改动没有单独记录过 Release。
 
+## 0.9.24 — versionCode 44
+
+- **修「链路建上了但功能全废」**：0.9.16 移植的「classic 设备直走 RFCOMM/SPP」按 `dev.type == CLASSIC` 一刀切，把 GOLDEN AGES 2 的 BLE GATT 路径（LE 地址 …0D:22）整个旁路掉了。RFCOMM/SPP 那条通道对任何命令都只回固定空应答 `00 1D 01 00 03 01`，所以 `features=[]`、（卡片）电量一直「电量获取中…」、降噪/透传点了没反应。现在只对档案 `PUDDING` 保留直走 SPP，其余一律先试 GATT、失败再回退 RFCOMM
+- **诊断日志**：`GaiaClient` 收到 `00 1D 01 00 03 01` 固定空应答时打一行提示「这条 RFCOMM/SPP 通道不是 GAIA，应走 BLE GATT」
+
 ## 0.9.23 — versionCode 43
 
 - **设备类型检测**：新增 `BtType`（`BluetoothClass` 主类必须 = `AUDIO_VIDEO`）。水月雨 TWS 会留下同名「幽灵」条目（类型未知、主类 0x1F00，双耳镜像用，永远连不上）；扫描发现、`classify`、广播入口都会拒掉它，不再弹它的窗

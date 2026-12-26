@@ -158,6 +158,14 @@ class GaiaClient {
     /** 收到一帧 PDU：入队给 request() 用，并解析 ANC 模式回报 */
     private fun onRx(pdu: ByteArray) {
         log("RX ${hex(pdu)}")
+        // 0.9.24：RFCOMM/SPP 走错通道时的固定空应答（feature=0 / RESP / cmd=0）——
+        //   看到它说明这条链路不是 GAIA（应走 BLE GATT），别误以为「发了没回」
+        if (pdu.size == 6 && pdu[0] == 0x00.toByte() && pdu[1] == 0x1D.toByte() &&
+            pdu[2] == 0x01.toByte() && pdu[3] == 0x00.toByte() &&
+            pdu[4] == 0x03.toByte() && pdu[5] == 0x01.toByte()
+        ) {
+            log("RX 是固定空应答 00 1D 01 00 03 01 → 这条 RFCOMM/SPP 通道不是 GAIA，应走 BLE GATT")
+        }
         synchronized(rxPdus) {
             rxPdus.add(pdu)
             (rxPdus as Object).notifyAll()
