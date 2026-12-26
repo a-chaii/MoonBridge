@@ -3,6 +3,12 @@
 > 每个版本的安装包见 [Releases](https://github.com/a-chaii/MoonBridge/releases)。
 > 0.9.4 之前的改动没有单独记录过 Release。
 
+## 0.9.23 — versionCode 43
+
+- **设备类型检测**：新增 `BtType`（`BluetoothClass` 主类必须 = `AUDIO_VIDEO`）。水月雨 TWS 会留下同名「幽灵」条目（类型未知、主类 0x1F00，双耳镜像用，永远连不上）；扫描发现、`classify`、广播入口都会拒掉它，不再弹它的窗
+- **修「弹窗后一直连不上链路」**：日志里主进程与 `:cards` 各建了一条 GAIA RFCOMM 链路，互相把对方踢掉（「链路被设备关闭」）。现在 `PanelInjector` 只允许面板进程（`:cards`）建链/prewarm，主进程跳过
+- **修 `isAudioConnected` 抛异常**：ColorOS 上 `BluetoothManager.getConnectedDevices(A2DP)` 抛 `IllegalArgumentException: Profile not supported: 2`（0.9.22 的闸门一直没生效），改走 `getProfileProxy` 查 `connectedDevices`
+
 ## 0.9.22 — versionCode 42
 
 - **修复「已连接还反复弹窗」**：GMS 常驻扫描在耳机连着时照样每 15 秒命中一次 LE 广播，5 分钟去重一过又弹一次（日志里每 5 分钟一次）。现在「扫描发现」这条路径会先查 A2DP / HFP 已连接设备（按水月雨型号名或地址），已连接就直接跳过不弹

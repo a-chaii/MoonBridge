@@ -99,6 +99,12 @@ object PanelInjector {
     @Volatile
     private var target: Any? = null
 
+    /** 0.9.23：当前进程名（install 时记下）。GAIA 链路只允许 :cards 进程持有 */
+    @Volatile
+    private var selfProcess: String = ""
+
+    private fun isPanelProcess(): Boolean = selfProcess.endsWith(":cards")
+
     @Volatile
     private var origCount = 0
 
@@ -262,6 +268,12 @@ object PanelInjector {
      * 幂等：已连上就直接返回；握手本身也靠 handshakeDone 去重。
      */
     fun prewarm(ctx: Context, delayMs: Long = 0L) {
+        // 0.9.23：链路只归面板进程（:cards）所有。主进程也来建链会互相踢掉
+        //   （日志里的「链路被设备关闭」就是两个进程各连一条 RFCOMM 互踢）。
+        if (!isPanelProcess()) {
+            log("prewarm：非面板进程（$selfProcess），跳过建链")
+            return
+        }
         main.postDelayed({
             worker.execute {
                 try {
@@ -285,6 +297,7 @@ object PanelInjector {
     }
 
     fun install(lpparam: XC_LoadPackage.LoadPackageParam) {
+        selfProcess = lpparam.processName
         val loader = lpparam.classLoader
         val rvCls = loadClass("androidx.recyclerview.widget.RecyclerView", loader)
         if (rvCls == null) {
@@ -1763,6 +1776,8 @@ object PanelInjector {
     }
 
     private fun ensureLink(ctx: Context): Boolean {
+        // 0.9.23：只允许面板进程（:cards）持有 GAIA 链路
+        if (!isPanelProcess()) return false
         if (client.isConnected) return true
         // ★ 防重入：prewarm 和卡片页会几乎同时调用这里，两次 GATT 撞在一起
         //   会把订阅打断（日志里的「订阅 response 失败」「链路被设备关闭」就是它），

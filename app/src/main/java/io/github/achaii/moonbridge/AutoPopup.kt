@@ -194,16 +194,29 @@ object AutoPopup {
                     // ★ 已连接就不要再弹（0.9.22）：GMS 常驻扫描在耳机连着时照样每 15 秒报一次，
                     //   5 分钟去重一过又弹一次（日志里每 5 分钟蹦一次就是它）。
                     //   扫描发现只该管「开盖还没连上」的那一刻。
-                    if (isAudioConnected(c, classic, name)) {
-                        log("扫描发现：耳机已经连着，不弹窗（$classic）")
+                    // ★ 0.9.23：类型检测 —— 同名幽灵条目（主类 0x1F00，非音频）直接丢，不弹
+                    if (!classic.isNullOrEmpty() && !BtType.isAudioMac(classic)) {
+                        log("扫描发现：$classic 不是音频类设备（可能是同名幽灵条目），跳过")
+                        PanelInjector.prewarm(c, 0L)
                         return
                     }
                     if (!classic.isNullOrEmpty()) {
-                        fire(classic, titleOf(name), "扫描发现", 0L)
+                        isAudioConnected(c, classic, name) { connected ->
+                            try {
+                                if (connected) {
+                                    log("扫描发现：耳机已经连着，不弹窗（$classic）")
+                                } else {
+                                    fire(classic, titleOf(name), "扫描发现", 0L)
+                                }
+                                PanelInjector.prewarm(c, 0L)
+                            } catch (t: Throwable) {
+                                log("处理 GMS 推送失败: ${t.javaClass.simpleName}: ${t.message}")
+                            }
+                        }
                     } else {
                         log("扫描发现：找不到对应的经典地址（设备可能还没配对过），只预热不弹窗")
+                        PanelInjector.prewarm(c, 0L)
                     }
-                    PanelInjector.prewarm(c, 0L)
                 } catch (t: Throwable) {
                     log("处理 GMS 推送失败: ${t.javaClass.simpleName}: ${t.message}")
                 }
@@ -254,6 +267,11 @@ object AutoPopup {
                 //   换耳机、换型号、买新的都照样能弹；别人家的耳机不会被我们弹出来。
                 if (!MoondropProfile.isMoondrop(name)) {
                     log("自动弹窗：不是水月雨（name=$name），跳过")
+                    return
+                }
+                // 0.9.23：类型检测 —— 同名幽灵条目（主类 0x1F00）不是耳机，一票否决
+                if (!BtType.isAudioDevice(dev)) {
+                    log("自动弹窗：$name 不是音频类设备（class=${dev?.bluetoothClass}），跳过")
                     return
                 }
                 // ACL 连上 = 链路层已经在，立刻弹窗（速度优先），扫描和预热放到后面做
@@ -350,30 +368,46 @@ object AutoPopup {
     }
 
     /**
-     * 当前是不是已经有水月雨音频设备连着（A2DP / HFP 任一）。
+     * 当前是不是已经有水月雨音频设备连着（A2DP）。
      * 扫描发现路径专用：连着就不弹，只给「开盖还没连上」那一刻用。
-     * 按名字判断（已配对列表里有好几条同名 Golden Ages 2，地址对不上）。
+     *
+     * ★ 0.9.23：ColorOS 上 BluetoothManager.getConnectedDevices(A2DP) 会直接抛
+     *   IllegalArgumentException("Profile not supported: 2")（上游也踩过同一个坑），
+     *   所以改走 getProfileProxy 拿 BluetoothProfile 再查 connectedDevices。
      */
-    private fun isAudioConnected(c: Context, classic: String?, name: String?): Boolean {
-        return try {
-            val bm = c.getSystemService(Context.BLUETOOTH_SERVICE)
-                as? android.bluetooth.BluetoothManager ?: return false
-            val profiles = intArrayOf(
-                android.bluetooth.BluetoothProfile.A2DP,
-                android.bluetooth.BluetoothProfile.HEADSET
+    private fun isAudioConnected(c: Context, classic: String?, name: String?, then: (Boolean) -> Unit) {
+        try {
+            val adapter = BluetoothAdapter.getDefaultAdapter()
+            if (adapter == null) { then(false); return }
+            val ok = adapter.getProfileProxy(
+                c.applicationContext ?: c,
+                object : android.bluetooth.BluetoothProfile.ServiceListener {
+                    override fun onServiceConnected(profile: Int, proxy: android.bluetooth.BluetoothProfile) {
+                        var hit = false
+                        try {
+                            val devs = proxy.connectedDevices
+                            hit = devs != null && devs.any { d ->
+                                val n = try { d.name } catch (t: Throwable) { null }
+                                (!n.isNullOrEmpty() && MoondropProfile.isMoondrop(n)) ||
+                                    (!classic.isNullOrEmpty() && d.address.equals(classic, true))
+                            }
+                        } catch (t: Throwable) {
+                        }
+                        try {
+                            adapter.closeProfileProxy(android.bluetooth.BluetoothProfile.A2DP, proxy)
+                        } catch (t: Throwable) {
+                        }
+                        then(hit)
+                    }
+
+                    override fun onServiceDisconnected(profile: Int) { }
+                },
+                android.bluetooth.BluetoothProfile.A2DP
             )
-            for (p in profiles) {
-                val devs = bm.getConnectedDevices(p) ?: continue
-                for (d in devs) {
-                    val n = try { d.name } catch (t: Throwable) { null }
-                    if (!n.isNullOrEmpty() && MoondropProfile.isMoondrop(n)) return true
-                    if (!classic.isNullOrEmpty() && d.address.equals(classic, true)) return true
-                }
-            }
-            false
+            if (!ok) then(false)
         } catch (t: Throwable) {
             log("扫描发现：查已连接设备失败 ${t.javaClass.simpleName}: ${t.message}")
-            false
+            then(false)
         }
     }
 
@@ -391,6 +425,8 @@ object AutoPopup {
                 val dn = d.name ?: return@firstOrNull false
                 val da = d.address ?: return@firstOrNull false
                 if (!MoondropProfile.isMoondrop(dn)) return@firstOrNull false
+                // 0.9.23：同名幽灵条目（非音频类）不能当目标
+                if (!BtType.isAudioDevice(d)) return@firstOrNull false
                 (dn == name) || (prefix.isNotEmpty() && da.length >= 12 && da.substring(0, 12).uppercase() == prefix)
             }?.address
         } catch (t: Throwable) {

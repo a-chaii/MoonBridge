@@ -260,6 +260,8 @@ object GmsLeScan {
                 val dn = d.name ?: return@firstOrNull false
                 val da = d.address ?: return@firstOrNull false
                 if (!MoondropProfile.isMoondrop(dn)) return@firstOrNull false
+                // 0.9.23：同名「幽灵」条目（类型未知、主类 0x1F00）不是耳机，不能当经典地址
+                if (!BtType.isAudioDevice(d)) return@firstOrNull false
                 (dn == name) || (prefix.isNotEmpty() && da.length >= 12 && da.substring(0, 12).uppercase() == prefix)
             }?.address
         } catch (t: Throwable) {
